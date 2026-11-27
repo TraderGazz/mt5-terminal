@@ -62,6 +62,12 @@ test('weekly/monthly requests ask EA for their own timeframe and enough history'
     assert.ok(requests[8].searchParams.get('from_date') > requests[7].searchParams.get('from_date'));
     failures = 3;
     await assert.rejects(bridge.getCandles({ timeframe: 'MN1', count: 360 }), /HTTP 500/);
+    for (const timeframe of ['M1', 'M5']) {
+      failures = 1;
+      const before = requests.length;
+      await bridge.getCandles({timeframe, count:360});
+      assert.equal(requests.length, before + 2);
+    }
   } finally {
     if (saved === undefined) delete process.env.MT5_BRIDGE_URL;
     else process.env.MT5_BRIDGE_URL = saved;

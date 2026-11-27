@@ -4,6 +4,7 @@
 //   - история → upsert в trades по ticket, БЕЗ перезаписи строк с is_edited = TRUE
 //
 // Запускается при старте, по интервалу и по событию 'trade' от моста.
+import { buildPositionsFromDeals, recoverOpeningDeals } from './mt5-history-positions.js';
 import { getBridge } from './mt5-bridge/index.js';
 import { normalizeDeal, toIso as toIsoBroker } from './mt5-bridge/normalize.js';
 import { query, isDbReady } from '../db.js';
@@ -26,7 +27,6 @@ const tradeSide = (dealType) => (dealType === 'buy' || dealType === 'sell' ? dea
 // а окно узкое специально (лишний день = лишний проход по однопоточному EA
 // каждые 30с) — вместо расширения окна берём открытие из последнего снимка
 // живой позиции, снятого syncPositions() ДО того, как она закрылась.
-const BROKER_UTC_OFFSET_MS = 3 * 3600 * 1000;
 const openInfoCache = new Map(); // position_id (string) -> { symbol, type, open_price, open_time_iso, seenAt }
 
 async function syncAccount(bridge) {
@@ -321,89 +321,6 @@ async function fetchDealsChunked(bridge, from, to, retry = true) {
   return result && result.length > split.length ? result : split;
 }
 
-// Сшивает сырые deals (DEAL_ENTRY_IN/OUT по position_id) в записи в формате
-// исходного mode=positions — дальше идёт через тот же normalizeDeal.
-function buildPositionsFromDeals(deals) {
-  const byPos = new Map();
-  const out = [];
-  for (const d of deals) {
-    const pid = Number(d.position_id) || 0;
-    if (!pid) {
-      // Балансовые операции (пополнение/снятие) — не привязаны к позиции,
-      // но нужны для итогов "Депозит/Прибыль/Баланс" на странице Истории.
-      const type = String(d.type || '');
-      if (type.includes('BALANCE') || type.includes('DEPOSIT') || type.includes('WITHDRAW') || type.includes('CREDIT')) {
-        out.push({
-          ticket: d.ticket,
-          position_id: 0,
-          symbol: '',
-          type: d.type,
-          volume: 0,
-          open_price: 0,
-          close_price: 0,
-          sl_price: 0,
-          tp_price: 0,
-          swap: 0,
-          commission: 0,
-          profit: d.profit,
-          open_time: d.time,
-          close_time: d.time,
-          comment: d.comment,
-        });
-      }
-      continue;
-    }
-    if (!byPos.has(pid)) byPos.set(pid, []);
-    byPos.get(pid).push(d);
-  }
-  for (const group of byPos.values()) {
-    const ins = group.filter((d) => d.entry === 'DEAL_ENTRY_IN');
-    const outs = group.filter((d) => d.entry === 'DEAL_ENTRY_OUT');
-    if (!outs.length) continue; // ещё открыта
-    let openDeal;
-    if (ins.length) {
-      openDeal = ins.reduce((a, b) => (a.time < b.time ? a : b));
-    } else {
-      // Открывающая сделка старше окна синка — берём снимок, снятый
-      // syncPositions() пока позиция ещё была живой (см. openInfoCache).
-      const cached = openInfoCache.get(String(group[0].position_id));
-      if (!cached) continue; // ни сделки, ни кэша — правда нечем сшить
-      openDeal = {
-        symbol: cached.symbol,
-        type: cached.type,
-        price: cached.open_price,
-        time: Math.floor((Date.parse(cached.open_time_iso) + BROKER_UTC_OFFSET_MS) / 1000),
-      };
-    }
-    for (const closeDeal of outs) {
-      out.push({
-        ticket: closeDeal.ticket,
-        position_id: closeDeal.position_id,
-        symbol: closeDeal.symbol || openDeal.symbol,
-        // Направление ПОЗИЦИИ, не закрывающей сделки: MT5 закрывает buy
-        // противоположной (sell) транзакцией и наоборот — closeDeal.type
-        // всегда обратный реальному направлению позиции. Подтверждено
-        // напрямую сырыми данными EA: позиция с closeDeal.type=SELL имела
-        // openDeal.type=BUY, и профит (реальный убыток на падении цены)
-        // сходился именно с BUY, а не с тем, что показывал closeDeal.type.
-        type: openDeal.type,
-        volume: closeDeal.volume,
-        open_price: openDeal.price,
-        close_price: closeDeal.price,
-        sl_price: closeDeal.sl_price,
-        tp_price: closeDeal.tp_price,
-        swap: closeDeal.swap,
-        commission: closeDeal.commission,
-        profit: closeDeal.profit,
-        open_time: openDeal.time,
-        close_time: closeDeal.time,
-        comment: closeDeal.comment,
-      });
-    }
-  }
-  return out;
-}
-
 // Обычная (частая) синхронизация — узкое окно (последние SYNC_WINDOW_DAYS
 // дней). Использует те же fetchDealsChunked/fetchHistoryChunked, что и
 // бэкфилл: для обычного (не плотного) дня это ровно ОДИН быстрый запрос —
@@ -451,7 +368,7 @@ async function syncHistory(bridge) {
       rawAll = rawAll.concat(await fetchDealsChunked(bridge, day, next));
     }
     await saveRawDeals(rawAll);
-    const positions = buildPositionsFromDeals(rawAll).map(normalizeDeal).filter((d) => d.ticket);
+    const positions = buildPositionsFromDeals(await recoverOpeningDeals(rawAll, query), openInfoCache).map(normalizeDeal).filter((d) => d.ticket);
     return saveDeals(positions);
   }
 
@@ -484,7 +401,7 @@ export async function backfillHistory() {
     if (bridge.mode === 'real') {
       const rawDeals = await fetchDealsChunked(bridge, from, to);
       await saveRawDeals(rawDeals);
-      const positions = buildPositionsFromDeals(rawDeals);
+      const positions = buildPositionsFromDeals(rawDeals, openInfoCache);
       const deals = positions.map(normalizeDeal).filter((d) => d.ticket);
       const n = await saveDeals(deals);
       console.log(

@@ -1,6 +1,7 @@
 // Клиент к реальному SocketBridgeEA (HTTP + WebSocket).
 // Интерфейс идентичен MockBridge. Формы ответов EA будут выверены на Этапе 4
 // против живого моста — здесь заложены ожидаемые эндпоинты по документации.
+import { fetchCandleRange } from './candle-range.js';
 import { EventEmitter } from 'node:events';
 import NodeWebSocket from 'ws';
 
@@ -200,16 +201,16 @@ export class RealBridge extends EventEmitter {
     // пробел перед StringToTime — если прислать уже с пробелом, валидатор
     // формата на стороне EA отклоняет запрос с HTTP 400).
     const fmt = (d) => brokerDate(d).toISOString().slice(0, 19);
-    const fetchPrices = (start) => get(
+    const fetchPrices = (start) => fetchCandleRange(async (rangeStart, rangeEnd) => get(
       '/history/prices',
       {
         symbol: symbol || this.symbol,
         time_frame: timeframe,
-        from_date: fmt(start),
-        to_date: fmt(toDate),
+        from_date: fmt(rangeStart),
+        to_date: fmt(rangeEnd),
       },
       20_000,
-    );
+    ), start, toDate, {timeframe, count});
     let res;
     try {
       res = await fetchPrices(fromDate);
@@ -217,7 +218,7 @@ export class RealBridge extends EventEmitter {
       // CopyRates returns <=0 while MT5 is downloading an unused timeframe.
       // Retry once after allowing history synchronization to finish. No retry
       // for authentication, validation or networking errors.
-      if (!['W1', 'MN1'].includes(timeframe) || !error.message.includes('HTTP 500')) throw error;
+      if (!error.message.includes('HTTP 500')) throw error;
       await new Promise(resolve => setTimeout(resolve, 1000));
       try {
         res = await fetchPrices(fromDate);
