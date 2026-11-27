@@ -10,6 +10,7 @@ import { inspectTransferSnapshot, prepareTransfer, importPreparedTransfer, trans
 // Refreshes only the localhost preview. Source access is read-only except for
 // the normal API authentication checks performed by the existing application.
 dotenv.config({path:fileURLToPath(new URL('../.env',import.meta.url)),quiet:true});
+const captureOnly = process.argv.includes('--capture-only');
 const sourceLogin = '2000108452';
 const targetLogin = '2000138707';
 const sourceUrl = new URL(process.env.DATABASE_URL);
@@ -35,12 +36,12 @@ async function settings(client) {
 }
 
 async function main() {
-  await run('pm2',['describe','mt5-transfer-preview'],{stdout:'ignore'});
+  if (!captureOnly) await run('pm2',['describe','mt5-transfer-preview'],{stdout:'ignore'});
   const client = new pg.Client({connectionString:sourceUrl.href});
   await client.connect();
   const stamp = new Date().toISOString().replace(/[-:.TZ]/g,'') + '_' + randomBytes(3).toString('hex');
   const directory = '/root/mt5-backups/terminal1-refresh-' + stamp;
-  const database = 'terminal_migration_test_' + stamp;
+  const database = (captureOnly ? 'terminal_migration_test_site_' : 'terminal_migration_test_') + stamp;
   const targetUrl = new URL(sourceUrl.href);
   targetUrl.pathname = '/' + database;
   let snapshot, specifications;
@@ -142,12 +143,12 @@ async function main() {
       } catch(error) { await target.query('ROLLBACK'); throw error; }
       await run(process.execPath,[fileURLToPath(new URL('./verify-transfer.mjs',import.meta.url)),database,String(imported.id)]);
       await writeFile(directory+'/ready.json',JSON.stringify({database,snapshotId:imported.id,capturedAt:snapshot.completedAt},null,2),{mode:0o600,flag:'wx'});
-      await run('pm2',['restart','mt5-transfer-preview','--update-env'],{env:{
+      if (!captureOnly) await run('pm2',['restart','mt5-transfer-preview','--update-env'],{env:{
         ...process.env,TRANSFER_PREVIEW_DATABASE:database,TRANSFER_PREVIEW_SNAPSHOT_ID:String(imported.id),
       }});
       console.log(JSON.stringify({backupDirectory:directory,testDatabase:database,positions:prepared.positions.length,
         capturedAt:snapshot.completedAt,referenceQuoteTime:fx.time,sourceBalance:before.account.balance},null,2));
-      console.log('PREVIEW_REFRESHED — reload the localhost test page and log in again');
+      console.log(captureOnly ? 'SITE_CAPTURE_READY — isolated copy only; domains, services and source financial data unchanged' : 'PREVIEW_REFRESHED — reload the localhost test page and log in again');
     } finally { await target.end(); }
   } finally { await client.end(); }
 }
