@@ -1,5 +1,6 @@
 import {addMoney,roundMoney} from './money.js';
 import {createSourceCompatibleValuation} from './transfer-source-valuation.js';
+import {valueTransferredPosition} from './transfer-staging.js';
 import {closeTransferredPosition} from './transfer-staging.js';
 
 async function guard(client){
@@ -21,7 +22,7 @@ export async function initializeSiteLocalLedger(client,snapshotId,allocations){
 
 // Valuation is local. There is no broker account/order/history dependency here.
 async function load(client,snapshotId,lock=false){
- const {rows:[saved]}=await client.query('SELECT * FROM transfer_snapshots WHERE id=$1'+(lock?' FOR UPDATE':''),[snapshotId]);
+ const {rows:[saved]}=await client.query('SELECT * FROM transfer_snapshots WHERE id=$1'+(lock?' FOR UPDATE':' FOR SHARE'),[snapshotId]);
  const {rows:[session]}=await client.query('SELECT * FROM site_local_sessions WHERE snapshot_id=$1',[snapshotId]);
  if(!saved||!session)throw Error('Site-local session absent');
  const {rows:positions}=await client.query('SELECT * FROM transferred_positions WHERE snapshot_id=$1 ORDER BY original_ticket',[snapshotId]);
@@ -32,7 +33,7 @@ function project(book,quotes,now){
  const {saved,positions,settlements}=book;
  const baseline=saved.account_view;
  const closed=new Map(settlements.map(s=>[String(s.position_id),s]));
- const views=[];let delta=0,brokerDelta=0,realized=0,released=0;
+ const views=[];let delta=0,brokerDelta=0,realized=0,released=0,reserved=0;
  for(const position of positions){
   const event=closed.get(String(position.id));
   if(position.status==='closed'){
@@ -41,20 +42,19 @@ function project(book,quotes,now){
    released=addMoney(released,event.margin_released);continue;
   }
   if(event)throw Error('Unexpected local settlement');
-  const value=createSourceCompatibleValuation(saved,[position]);
-  if(!value)throw Error('Source-compatible valuation required');
-  const valued=value(quotes,{now});views.push(...valued.positions);
+  const valued=valueLocalPosition(saved,position,quotes,now);views.push(...valued.positions);
+  if(position.model.siteLocalNew)reserved=addMoney(reserved,position.model.localMargin);
   delta=addMoney(delta,valued.accountDelta);brokerDelta=addMoney(brokerDelta,valued.brokerProfitDelta);
  }
  const rawMargin=Number(saved.payload.brokerAccount.margin);
  const rawEquity=Number(saved.payload.brokerAccount.equity);
  const rawLevel=Number(saved.payload.brokerAccount.margin_level);
- const margin=addMoney(baseline.margin,-released);
+ const margin=addMoney(baseline.margin,-released,reserved);
  realized=addMoney(...settlements.map(s=>Number(s.total)));
- const effectiveRawMargin=addMoney(rawMargin,-released);
+ const effectiveRawMargin=addMoney(rawMargin,-released,reserved);
  const level=effectiveRawMargin>0?roundMoney((rawEquity+brokerDelta)/effectiveRawMargin*100+baseline.marginLevel-rawLevel):0;
  return {positions:views,account:{...baseline,balance:addMoney(baseline.balance,realized),equity:addMoney(baseline.equity,delta),
-  floatingProfit:addMoney(baseline.floatingProfit,delta,-realized),margin,freeMargin:addMoney(baseline.freeMargin,delta,released),marginLevel:level},
+  floatingProfit:addMoney(baseline.floatingProfit,delta,-realized),margin,freeMargin:addMoney(baseline.freeMargin,delta,released,-reserved),marginLevel:level},
   source:{mode:'site-local',brokerTradingRequests:0}};
 }
 async function completedBook(client,snapshotId,lock=false){
@@ -79,17 +79,80 @@ export async function closeSiteLocalPosition(client,snapshotId,ticket,quotes,act
  if(!position)throw Error('Position absent');
  const prior=book.settlements.find(s=>String(s.position_id)===String(position.id));
  if(prior){const {rows:[history]}=await client.query('SELECT * FROM trades WHERE ticket=$1',[prior.history_ticket]);if(!history)throw Error('History absent');return {history,repeated:true};}
- const value=createSourceCompatibleValuation(book.saved,[position]);
- if(!value)throw Error('Source-compatible valuation required');
- const valued=value(quotes,{now});const displayed=valued.positions[0];
+ const valued=valueLocalPosition(book.saved,position,quotes,now);const displayed=valued.positions[0];
  const closure=await closeTransferredPosition(client,position.id,quotes,actor,{now,valuePosition:()=>displayed});
  const historyTicket=(-7000000000000000n-BigInt(position.id)).toString();
  if(!Number.isSafeInteger(Number(historyTicket)))throw Error('History ticket outside safe range');
  const p=position.model.view;
- const {rows:[history]}=await client.query(`INSERT INTO trades(ticket,position_id,symbol,type,deal_type,volume,open_price,close_price,profit,swap,commission,open_time,close_time,is_edited,source,count_in_balance)
- VALUES($1,$2,$3,$4,$4,$5,$6,$7,$8,$9,$10,$11,$12,TRUE,'site-local',FALSE) RETURNING *`,
- [historyTicket,ticket,p.symbol,p.type,p.volume,p.openPrice,closure.close_price,closure.profit,closure.swap,closure.commission,p.openTime,closure.closed_at]);
+ const {rows:[history]}=await client.query(`INSERT INTO trades(ticket,position_id,symbol,type,deal_type,volume,open_price,close_price,profit,swap,commission,open_time,close_time,stop_loss,take_profit,is_edited,source,count_in_balance)
+ VALUES($1,$2,$3,$4,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,TRUE,'site-local',FALSE) RETURNING *`,
+ [historyTicket,ticket,p.symbol,p.type,p.volume,p.openPrice,closure.close_price,closure.profit,closure.swap,closure.commission,p.openTime,closure.closed_at,p.stopLoss,p.takeProfit]);
+ await client.query(`INSERT INTO deal_legs(ticket,position_id,symbol,type,entry,deal_type,volume,price,profit,swap,commission,time,stop_loss,take_profit,is_edited)
+ VALUES($1,$2,$3,$4,'out',$4,$5,$6,$7,$8,$9,$10,$11,$12,TRUE)`,
+ [historyTicket,ticket,p.symbol,p.type==='buy'?'sell':'buy',p.volume,closure.close_price,closure.profit,closure.swap,closure.commission,closure.closed_at,p.stopLoss,p.takeProfit]);
  await client.query(`INSERT INTO site_local_settlements(position_id,snapshot_id,account_delta,broker_delta,margin_released,history_ticket) VALUES($1,$2,$3,$4,$5,$6)`,
- [position.id,snapshotId,valued.accountDelta,valued.brokerProfitDelta,book.session.margin_allocations[ticket],historyTicket]);
+ [position.id,snapshotId,valued.accountDelta,valued.brokerProfitDelta,position.model.siteLocalNew?0:book.session.margin_allocations[ticket],historyTicket]);
  return {closure,history,repeated:false};
+}
+
+function valueLocalPosition(saved,position,quotes,now){
+ if(position.model.siteLocalNew){
+  const view=valueTransferredPosition(position.model,quotes,{now});
+  const total=addMoney(view.profit,view.swap,view.commission);
+  return {positions:[view],accountDelta:total,brokerProfitDelta:total};
+ }
+ const value=createSourceCompatibleValuation(saved,[position]);
+ if(!value)throw Error('Source-compatible valuation required');
+ return value(quotes,{now});
+}
+function levels(type,price,stopLoss,takeProfit){
+ for(const n of [stopLoss,takeProfit])if(typeof n!=='number'||!Number.isFinite(n)||n<0)throw Error('Invalid SL/TP');
+ if(stopLoss&&(type==='buy'?stopLoss>=price:stopLoss<=price))throw Error('Stop loss is on the wrong side');
+ if(takeProfit&&(type==='buy'?takeProfit<=price:takeProfit>=price))throw Error('Take profit is on the wrong side');
+}
+export async function openSiteLocalPosition(client,snapshotId,body,quotes,actor,{now=Date.now()}={}){
+ await guard(client);
+ if(!actor||!['buy','sell'].includes(body?.type)||!Number.isFinite(body.volume)||body.volume<=0||body.volume>100||Math.abs(body.volume*100-Math.round(body.volume*100))>1e-8)throw Error('Invalid side or volume');
+ if(!/^[a-zA-Z0-9_-]{8,100}$/.test(body.clientRequestId||''))throw Error('Opening request ID required');
+ const book=await completedBook(client,snapshotId,true);
+ const {rows:[prior]}=await client.query('SELECT ticket FROM site_local_open_requests WHERE snapshot_id=$1 AND actor=$2 AND request_key=$3',[snapshotId,String(actor),body.clientRequestId]);
+ if(prior)return {order:Number(prior.ticket),repeated:true};
+ const template=book.positions.find(p=>p.model.raw.symbol==='EURUSDrfd');
+ if(!template)throw Error('Supported EURUSDrfd contract absent');
+ if(body.symbol&&body.symbol!=='EURUSDrfd')throw Error('Unsupported symbol');
+ // Validates executable quotes even if every original position is already closed.
+ valueTransferredPosition(template.model,quotes,{now});
+ const quote=quotes.EURUSDrfd,fx=quotes.USDRUBrfd;
+ const price=body.type==='buy'?quote.ask:quote.bid;
+ const current=body.type==='buy'?quote.bid:quote.ask;
+ const sl=body.stopLoss??0,tp=body.takeProfit??0;levels(body.type,current,sl,tp);
+ const contract=template.model.valuation.units/template.model.raw.volume;
+ const leverage=Number(book.saved.account_view.leverage);
+ if(!Number.isFinite(leverage)||leverage<=0)throw Error('Captured leverage required');
+ const units=body.volume*contract;
+ const margin=roundMoney(units*price*fx.ask/leverage);
+ const state=project(book,quotes,now);
+ if(margin>state.account.freeMargin)throw Error('Insufficient free margin');
+ const {rows:[seq]}=await client.query("SELECT nextval('site_local_ticket_seq') AS ticket");
+ const ticket=Number(seq.ticket);
+ if(!Number.isSafeInteger(ticket))throw Error('Ticket outside safe range');
+ const direction=body.type==='buy'?1:-1;
+ const profit=roundMoney(direction*(current-price)*units*fx.ask);
+ const view={id:ticket,symbol:'EURUSDrfd',type:body.type,volume:body.volume,openPrice:price,currentPrice:current,profit,swap:0,commission:0,stopLoss:sl,takeProfit:tp,openTime:new Date(now).toISOString()};
+ const model={originalTicket:ticket,raw:{...view},view,siteLocalNew:true,localMargin:margin,valuation:{...template.model.valuation,units,direction,referenceRate:(fx.bid+fx.ask)/2,anchorGross:direction*(current-price)*units*(fx.bid+fx.ask)/2}};
+ await client.query('INSERT INTO transferred_positions(snapshot_id,original_ticket,model) VALUES($1,$2,$3)',[snapshotId,ticket,model]);
+ await client.query(`INSERT INTO deal_legs(ticket,position_id,symbol,type,entry,deal_type,volume,price,profit,swap,commission,time,stop_loss,take_profit,is_edited)
+ VALUES($1,$1,$2,$3,'in',$3,$4,$5,0,0,0,$6,$7,$8,TRUE)`,[ticket,view.symbol,view.type,view.volume,price,view.openTime,sl,tp]);
+ await client.query('INSERT INTO site_local_open_requests(snapshot_id,actor,request_key,ticket) VALUES($1,$2,$3,$4)',[snapshotId,String(actor),body.clientRequestId,ticket]);
+ return {order:ticket,price,volume:body.volume,repeated:false};
+}
+export async function modifySiteLocalPosition(client,snapshotId,ticket,body,quotes,{now=Date.now()}={}){
+ await guard(client);const book=await completedBook(client,snapshotId,true);
+ const position=book.positions.find(p=>String(p.original_ticket)===String(ticket)&&p.status==='open');
+ if(!position)throw Error('Open position absent');
+ const view=valueLocalPosition(book.saved,position,quotes,now).positions[0];
+ const sl=body.stopLoss??view.stopLoss,tp=body.takeProfit??view.takeProfit;levels(view.type,view.currentPrice,sl,tp);
+ const model=position.model;model.raw={...model.raw,stopLoss:sl,takeProfit:tp};model.view={...model.view,stopLoss:sl,takeProfit:tp};
+ await client.query('UPDATE transferred_positions SET model=$1 WHERE id=$2',[model,position.id]);
+ return {ticket,sl,tp};
 }

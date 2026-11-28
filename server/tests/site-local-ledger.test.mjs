@@ -1,10 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
+import express from 'express';
+import {mkdtemp,writeFile,mkdir,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createSiteLocalReview} from '../services/site-local-review.js';
+import {createTransferPreviewApp} from '../services/transfer-preview-app.js';
 import {readFile} from 'node:fs/promises';
 import {normalizePosition} from '../services/mt5-bridge/normalize.js';
 import {prepareTransfer,importPreparedTransfer} from '../services/transfer-staging.js';
-import {initializeSiteLocalLedger,readSiteLocalLedger,closeSiteLocalPosition} from '../services/site-local-ledger.js';
+import {initializeSiteLocalLedger,readSiteLocalLedger,closeSiteLocalPosition,openSiteLocalPosition,modifySiteLocalPosition} from '../services/site-local-ledger.js';
 
 test('site-only PostgreSQL book: multiple concurrent closes, rollback, restart and stale quote safety',{skip:!process.env.TEST_DATABASE_URL},async()=>{
  const admin=new pg.Client({connectionString:process.env.TEST_DATABASE_URL});await admin.connect();
@@ -15,7 +21,7 @@ test('site-only PostgreSQL book: multiple concurrent closes, rollback, restart a
  const now=Date.parse('2026-11-09T15:00:00Z');
  const raws=[123,124].map(ticket=>({ticket,symbol:'EURUSDrfd',type:0,volume:1,price_open:1.12,price_current:1.11,profit:-80000,swap:-500,commission:0,time:1793700000,sl:0,tp:0}));
  const views=raws.map(normalizePosition);
- const account={login:'branding',currency:'RUB',balance:1000000,equity:839000,margin:200000,freeMargin:639000,marginLevel:419.5,floatingProfit:-161000};
+ const account={login:'branding',leverage:40,currency:'RUB',balance:1000000,equity:839000,margin:200000,freeMargin:639000,marginLevel:419.5,floatingProfit:-161000};
  const fx={symbol:'USDRUBrfd',bid:79.9,ask:80,time:new Date(now).toISOString()};
  const snapshot={version:1,completedAt:new Date(now).toISOString(),brokerAccount:{login:'old',currency:'RUB',equity:839000,margin:200000,margin_level:419.5},brokerPositions:{opened:raws},sitePositions:{positions:views},siteAccount:{account},settings:{position_overrides:[]},referenceQuotes:{USDRUBrfd:fx}};
  const specifications={EURUSDrfd:{calculation:'forex',contractSize:100000,referenceRate:79.95,accountCurrency:'RUB',profitCurrency:'USD',conversionSymbol:'USDRUBrfd'}};
@@ -54,6 +60,59 @@ test('site-only PostgreSQL book: multiple concurrent closes, rollback, restart a
   const restarted=await tx(c=>readSiteLocalLedger(c,id,{}, {now:now+999999}));
   assert.deepEqual(restarted.account,after.account);
   assert.equal((await pool.query('SELECT count(*)::int n FROM site_local_settlements')).rows[0].n,2);
+  const body={type:'buy',volume:.1,clientRequestId:'request-123456'};
+  const opened=await tx(c=>openSiteLocalPosition(c,id,body,quotes,'admin',{now}));
+  const duplicate=await tx(c=>openSiteLocalPosition(c,id,body,quotes,'admin',{now}));
+  assert.equal(duplicate.repeated,true);assert.equal(duplicate.order,opened.order);
+  const withNew=await tx(c=>readSiteLocalLedger(c,id,quotes,{now}));
+  assert.equal(withNew.positions.length,1);assert.ok(withNew.account.equity<after.account.equity);
+  assert.ok(withNew.account.margin>0);
+  await tx(c=>modifySiteLocalPosition(c,id,opened.order,{stopLoss:1.1,takeProfit:1.12},quotes,{now}));
+  const modified=await tx(c=>readSiteLocalLedger(c,id,quotes,{now}));assert.equal(modified.positions[0].stopLoss,1.1);
+  await tx(c=>closeSiteLocalPosition(c,id,opened.order,quotes,'admin',{now}));
+  const last=await tx(c=>readSiteLocalLedger(c,id,{}, {now}));
+  assert.equal(last.account.equity,withNew.account.equity);
+  assert.equal(last.account.balance,withNew.account.equity);
+  assert.equal(last.account.margin,0);
+  assert.equal(last.account.floatingProfit,0);
+  assert.equal((await pool.query("SELECT count(*)::int n FROM deal_legs WHERE position_id=$1",[opened.order])).rows[0].n,2);
+  assert.equal(Number((await pool.query('SELECT stop_loss FROM trades WHERE position_id=$1',[opened.order])).rows[0].stop_loss),1.1);
+  const {rows:[saved]}=await pool.query('SELECT * FROM transfer_snapshots WHERE id=$1',[id]);
+  const {rows:stored}=await pool.query('SELECT * FROM transferred_positions WHERE snapshot_id=$1',[id]);
+  const requests=[];
+  const local=createSiteLocalReview({pool,saved,positions:stored,baseUrl:'http://127.0.0.1:8890/v1',now:()=>now,fetchImpl:async(url,options)=>{
+   requests.push(url.pathname);assert.equal(options.method,'GET');assert.equal(url.pathname,'/v1/quote');
+   const symbol=url.searchParams.get('symbol');const q=quotes[symbol];
+   return {ok:true,json:async()=>({...q,time:'2026.11.09T18:00:00Z'})};
+  }});
+  const directory=await mkdtemp(join(tmpdir(),'site-local-http-'));
+  const desktop=join(directory,'preview-desktop');await mkdir(desktop);
+  await writeFile(join(directory,'index.html'),'<body>mobile</body>');
+  for(const file of ['index.html','login.html'])await writeFile(join(desktop,file),'<body>pc</body>');
+  const auth=(req,res,next)=>{if(!req.headers.authorization)return res.status(401).json({});req.user={sub:'1',role:req.headers.authorization==='Bearer admin'?'admin':'viewer'};next();};
+  const app=await createTransferPreviewApp({saved,positions:stored,clientDir:directory,desktopDir:desktop,authRouter:express.Router(),authRequired:auth,historyRouter:express.Router(),readState:local.readState,localTrading:local});
+  const server=app.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));
+  try{
+   const base='http://127.0.0.1:'+server.address().port;
+   const post=(path,body,role='admin')=>fetch(base+'/api'+path,{method:'POST',headers:{Authorization:'Bearer '+role,'Content-Type':'application/json'},body:JSON.stringify(body)});
+   assert.equal((await post('/trading/open',{...body,clientRequestId:'http-open-001'},'viewer')).status,403);
+   assert.equal((await fetch(base+'/api/positions')).status,401);
+   const openResponse=await post('/trading/open',{...body,clientRequestId:'http-open-001'});assert.equal(openResponse.status,200);
+   const openedHttp=await openResponse.json();
+   const data=await(await fetch(base+'/api/positions',{headers:{Authorization:'Bearer admin'}})).json();assert.equal(data.count,1);
+   assert.equal((await post('/trading/position/'+openedHttp.order+'/modify',{stopLoss:1.1,takeProfit:1.12})).status,200);
+   assert.equal((await post('/trading/close',{ticket:openedHttp.order})).status,200);
+   assert.equal((await post('/trading/close',{ticket:openedHttp.order})).status,200);
+   assert.equal((await post('/trading/close',{ticket:123,volume:.1})).status,400);
+   assert.equal((await post('/admin/reset',{})).status,403);
+   const stopOpen=await(await post('/trading/open',{...body,clientRequestId:'http-stop-001',takeProfit:1.12})).json();
+   assert.ok(stopOpen.order);
+   quotes.EURUSDrfd={...quotes.EURUSDrfd,bid:1.121,ask:1.1212};
+   assert.equal((await local.evaluateStops()).closed,1);
+   assert.equal((await local.readState()).positions.length,0);
+   assert.ok(requests.length>0);assert.ok(requests.every(path=>path==='/v1/quote'));
+  }finally{await new Promise(resolve=>server.close(resolve));await rm(directory,{recursive:true,force:true});}
+
  }finally{
   await pool.end();await admin.query('DROP DATABASE '+database);await admin.end();
  }

@@ -687,7 +687,7 @@
         return false;
       }
       if (hint) hint.textContent = 'Отправка ордера...';
-      api('/trading/open', { method: 'POST', body: { type, volume, stopLoss: sl || undefined, takeProfit: tp || undefined } })
+      api('/trading/open', { method: 'POST', body: { type, volume, stopLoss: sl || undefined, takeProfit: tp || undefined, clientRequestId:crypto.randomUUID() } })
         .then((r) => {
           if (hint) hint.textContent = `Сделка открыта: тикет #${r.order ?? r.deal ?? '—'}`;
           loadPositions();

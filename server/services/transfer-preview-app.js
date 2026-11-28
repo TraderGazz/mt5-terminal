@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { roundMoney } from './money.js';
 
-export async function createTransferPreviewApp({ saved, positions, clientDir, authRouter, authRequired, historyRouter, quoteCheck, readState, closeUi, desktopDir, hybrid=false }) {
+export async function createTransferPreviewApp({ saved, positions, clientDir, authRouter, authRequired, historyRouter, quoteCheck, readState, closeUi, desktopDir, hybrid=false,localTrading }) {
   const capturedAt = new Date(saved.captured_at).toISOString();
   const source = {mode:hybrid?'transfer-hybrid-review':'transfer-preview', capturedAt, live:false,hybridPreview:hybrid};
   const account = saved.account_view;
@@ -29,7 +29,8 @@ export async function createTransferPreviewApp({ saved, positions, clientDir, au
        button.disabled=true;try{const token=localStorage.getItem(location.pathname.startsWith('/pc')?'mt5pc-token':'terminal-auth-token');const r=await fetch('/api/transfer/rehearsal/restore',{method:'POST',headers:{Authorization:'Bearer '+token}});const d=await r.json();if(!r.ok)throw new Error(d.error||'Ошибка восстановления');location.reload();}catch(e){alert(e.message);button.disabled=false;}};
     })();</script>`:'';
   const reviewBanner=reviewStyle+banner+liveStatusScript+`<script>(function(){const el=document.getElementById('transfer-preview-status');const fit=()=>document.documentElement.style.setProperty('--transfer-review-bar',Math.ceil(el.getBoundingClientRect().height)+'px');fit();new ResizeObserver(fit).observe(el);})();</script>`;
-  const html = index.replace('</body>',(closeUi?rehearsalPanel:reviewBanner)+'</body>');
+  const localBanner=reviewBanner.replace('Только просмотр','Локальный учёт').replaceAll('Только просмотр','Локальный учёт');
+  const html = index.replace('</body>',(closeUi?rehearsalPanel:localTrading?localBanner:reviewBanner)+'</body>');
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({limit:'32kb'}));
@@ -38,11 +39,12 @@ export async function createTransferPreviewApp({ saved, positions, clientDir, au
     next();
   });
   app.use('/api',(req,res,next)=>{
+    if(localTrading&&req.method==='POST'&&(/^\/trading\/(open|close)$/.test(req.path)||/^\/trading\/position\/\d+\/modify$/.test(req.path)))return next();
     if (closeUi&&req.method==='POST'&&['/trading/close','/transfer/rehearsal/restore'].includes(req.path)) return next();
     if (['GET','HEAD'].includes(req.method) || (req.method === 'POST' && req.path === '/auth/login')) return next();
     res.status(403).json({error:'Тестовая копия доступна только для просмотра'});
   });
-  app.get('/api/health',(req,res)=>res.json({status:'ok',source:{...source,liveConfigured:!!readState,closeRehearsal:!!closeUi},positions:positions.length}));
+  app.get('/api/health',(req,res)=>res.json({status:'ok',source:{...source,liveConfigured:!!readState,closeRehearsal:!!closeUi,siteLocal:!!localTrading},positions:positions.length}));
   app.get('/api/transfer/feed-status',async(req,res)=>{
     if(!readState)return res.json({live:false});
     try{const state=await readState();res.json({live:state.source.live,marketClosed:!!state.source.marketClosed,rehearsalClosed:!!state.source.rehearsalClosed,valuedAt:state.source.valuedAt});}
@@ -65,6 +67,13 @@ export async function createTransferPreviewApp({ saved, positions, clientDir, au
     app.post('/api/transfer/rehearsal/restore',authRequired,admin,async(req,res,next)=>{
       try{res.json(await closeUi.restore());}catch(error){next(error);}
     });
+  }
+  if(localTrading){
+    const admin=(req,res,next)=>req.user?.role==='admin'?next():res.status(403).json({error:'Только для администратора'});
+    const wrap=fn=>async(req,res,next)=>{try{res.json(await fn(req));}catch(error){next(Object.assign(error,{status:error.status||400}));}};
+    app.post('/api/trading/close',authRequired,admin,wrap(req=>localTrading.close(req.body,String(req.user.sub))));
+    app.post('/api/trading/open',authRequired,admin,wrap(req=>localTrading.open(req.body,String(req.user.sub))));
+    app.post('/api/trading/position/:ticket/modify',authRequired,admin,wrap(req=>localTrading.modify(Number(req.params.ticket),req.body)));
   }
   app.get('/api/account',authRequired,async(req,res,next)=>{
     try { const state=readState?await readState():{account,source};res.json({account:state.account,source:state.source}); }catch(error){next(error);}
@@ -103,7 +112,7 @@ export async function createTransferPreviewApp({ saved, positions, clientDir, au
   app.use('/mobile',express.static(clientDir,{index:false,etag:false,maxAge:0}));
   app.get(/^\/mobile\/.*$/,sendIndex);
   if(desktopDir){
-    const inject=async file=>(await readFile(join(desktopDir,file),'utf8')).replace('</body>',(closeUi?rehearsalPanel:reviewBanner)+'</body>');
+    const inject=async file=>(await readFile(join(desktopDir,file),'utf8')).replace('</body>',(closeUi?rehearsalPanel:localTrading?localBanner:reviewBanner)+'</body>');
     const pcIndex=await inject('index.html'),pcLogin=await inject('login.html');
     app.get(/^\/pc$/,(req,res)=>res.redirect('/pc/'));
     app.get(['/pc/','/pc/index.html'],(req,res)=>res.type('html').send(pcIndex));

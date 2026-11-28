@@ -242,7 +242,7 @@ export const openTrade = (body: {
   comment?: string;
   stopLoss?: number;
   takeProfit?: number;
-}) => api<ApiTradeResult>('/trading/open', { method: 'POST', body });
+}) => api<ApiTradeResult>('/trading/open', { method: 'POST', body: {...body,clientRequestId:crypto.randomUUID()} });
 
 export const closeTrade = (body: { ticket: number; volume?: number }) =>
   api<ApiTradeResult>('/trading/close', { method: 'POST', body });

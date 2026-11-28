@@ -43,7 +43,7 @@ export const VIEWER_CAN_CLOSE =
 export function wsUrl(token: string): string {
   const explicit = import.meta.env.VITE_WS_URL as string | undefined;
   const base =
-    explicit ??
+    explicit ||
     (typeof window !== 'undefined'
       ? `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/ws`
       : 'ws://localhost:4000/ws');
