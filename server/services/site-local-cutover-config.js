@@ -16,7 +16,7 @@ export function primarySiteConfig(source,{readOnly=false}={}){
     ${NAME}
     # site-local-primary-20261206
     add_header X-Terminal-Route site-local-${readOnly?'readonly':'open'}-20261206 always;
-    location = / { return 302 /mobile/trade; }
+    location = / { root /var/www/terminal/platform-gate; try_files /index.html =404; add_header Cache-Control "no-store" always; }
     location = /mobile { return 301 /mobile/; }
     location = /pc { return 301 /pc/; }
     location ~ ^/(favicon\\.png|manifest\\.webmanifest|mt5-logo\\.png)$ { root /var/www/terminal/platform-gate; }

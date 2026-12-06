@@ -19,6 +19,8 @@ test('cutover replaces all primary surfaces and preserves certificate and HTTP r
  assert.ok(rewritten.endsWith(config.slice(config.indexOf('listen 443 ssl;'))));
  for(const prefix of ['api/','mobile/','pc/','ws'])assert.ok(rewritten.includes('proxy_pass http://127.0.0.1:4005/'+prefix));
  assert.ok(!rewritten.includes(':4000'));
+ assert.ok(rewritten.includes('try_files /index.html =404;'));
+ assert.ok(!rewritten.includes('return 302 /mobile/trade')); 
  assert.ok(rewritten.includes('favicon\\.png'));
  assert.match(rewritten,/if \(\$request_method = POST\) \{ return 503;/);
  assert.ok(!primarySiteConfig(config).includes('$request_method'));
