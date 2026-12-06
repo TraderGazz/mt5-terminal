@@ -1,3 +1,4 @@
+import {readFile,stat} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {isIP} from 'node:net';
 import {createSiteLocalAdmin} from './services/site-local-admin.js';
@@ -14,7 +15,12 @@ const database=process.env.SITE_LOCAL_DATABASE;
 if(!/^terminal_migration_test_site_[a-z0-9_]+$/.test(database||''))throw Error('Dedicated site-test database required');
 const url=new URL(process.env.DATABASE_URL);url.pathname='/'+database;process.env.DATABASE_URL=url.href;
 process.env.MT5_BRIDGE='real';process.env.MT5_BRIDGE_URL='http://127.0.0.1:9/v1';process.env.MT5_BRIDGE_WS='ws://127.0.0.1:9';
-process.env.JWT_SECRET=randomBytes(32).toString('hex');
+if(process.env.SITE_LOCAL_TOKEN_FILE){
+ if(process.env.SITE_LOCAL_TOKEN_FILE!=='/root/mt5-account-test/site-local-review/session-signing.key')throw Error('Unexpected token file');
+ const key=await readFile(process.env.SITE_LOCAL_TOKEN_FILE,'utf8');
+ if(!/^[a-f0-9]{64}$/.test(key)||((await stat(process.env.SITE_LOCAL_TOKEN_FILE)).mode&0o077))throw Error('Invalid token file');
+ process.env.JWT_SECRET=key;
+}else process.env.JWT_SECRET=randomBytes(32).toString('hex');
 const clientDir=resolve(process.env.SITE_LOCAL_CLIENT_DIR||'');
 const desktopDir=resolve(process.env.SITE_LOCAL_DESKTOP_DIR||'');
 if(basename(clientDir)!=='preview-client'||basename(desktopDir)!=='preview-desktop')throw Error('Separate client builds required');
