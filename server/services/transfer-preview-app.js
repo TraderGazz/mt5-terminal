@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { roundMoney } from './money.js';
 
-export async function createTransferPreviewApp({ saved, positions, clientDir, authRouter, authRequired, historyRouter, quoteCheck, readState, closeUi, desktopDir, hybrid=false,localTrading,siteAdminRouter }) {
+export async function createTransferPreviewApp({ saved, positions, clientDir, authRouter, authRequired, historyRouter, quoteCheck, readState, closeUi, desktopDir, hybrid=false,localTrading,siteAdminRouter,showReviewBanner=true }) {
   const capturedAt = new Date(saved.captured_at).toISOString();
   const source = {mode:hybrid?'transfer-hybrid-review':'transfer-preview', capturedAt, live:false,hybridPreview:hybrid};
   const account = saved.account_view;
@@ -31,7 +31,8 @@ export async function createTransferPreviewApp({ saved, positions, clientDir, au
     })();</script>`:'';
   const reviewBanner=reviewStyle+banner+liveStatusScript+`<script>(function(){const el=document.getElementById('transfer-preview-status');const fit=()=>document.documentElement.style.setProperty('--transfer-review-bar',Math.ceil(el.getBoundingClientRect().height)+'px');fit();new ResizeObserver(fit).observe(el);})();</script>`;
   const localBanner=reviewBanner.replace('Только просмотр','Локальный учёт').replaceAll('Только просмотр','Локальный учёт');
-  const html = index.replace('</body>',(closeUi?rehearsalPanel:localTrading?localBanner:reviewBanner)+'</body>');
+  const overlay=closeUi?rehearsalPanel:showReviewBanner?(localTrading?localBanner:reviewBanner):'';
+  const html = index.replace('</body>',overlay+'</body>');
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({limit:'32kb'}));
@@ -121,7 +122,7 @@ export async function createTransferPreviewApp({ saved, positions, clientDir, au
   app.use('/mobile',express.static(clientDir,{index:false,etag:false,maxAge:0}));
   app.get(/^\/mobile\/.*$/,sendIndex);
   if(desktopDir){
-    const inject=async file=>(await readFile(join(desktopDir,file),'utf8')).replace('</body>',(closeUi?rehearsalPanel:localTrading?localBanner:reviewBanner)+'</body>');
+    const inject=async file=>(await readFile(join(desktopDir,file),'utf8')).replace('</body>',overlay+'</body>');
     const pcIndex=await inject('index.html'),pcLogin=await inject('login.html');
     app.get(/^\/pc$/,(req,res)=>res.redirect('/pc/'));
     app.get(['/pc/','/pc/index.html'],(req,res)=>res.type('html').send(pcIndex));

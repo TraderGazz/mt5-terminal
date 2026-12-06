@@ -36,7 +36,7 @@ const {default:legacyAdmin}=await import('./routes/admin.js');
 const {default:tradesRouter}=await import('./routes/trades.js');
 const {default:mailRouter}=await import('./routes/mail.js');
 const siteAdminRouter=createSiteLocalAdmin({database,saved,readState:localTrading.readState,query,authRequired,requireAdmin:requireRole('admin'),legacyAdmin,tradesRouter,mailRouter,localTrading});
-const app=await createTransferPreviewApp({saved,positions,clientDir,desktopDir,authRouter,authRequired,historyRouter,readState:localTrading.readState,quoteCheck:{candles:localTrading.candles},localTrading,siteAdminRouter});
+const app=await createTransferPreviewApp({saved,positions,clientDir,desktopDir,authRouter,authRequired,historyRouter,readState:localTrading.readState,quoteCheck:{candles:localTrading.candles},localTrading,siteAdminRouter,showReviewBanner:false});
 const server=app.listen(4005,'127.0.0.1',()=>console.log('[site-local] localhost:4005; isolated site-only book'));
 const stopFeed=attachTransferPreviewFeed(server,{readState:localTrading.readState,authRequired});
 let busy=false;
