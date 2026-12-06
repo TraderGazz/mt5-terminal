@@ -7,7 +7,7 @@ import { roundMoney } from './money.js';
 export async function createTransferPreviewApp({ saved, positions, clientDir, authRouter, authRequired, historyRouter, quoteCheck, readState, closeUi, desktopDir, hybrid=false,localTrading,siteAdminRouter,showReviewBanner=true }) {
   const capturedAt = new Date(saved.captured_at).toISOString();
   const source = {mode:hybrid?'transfer-hybrid-review':'transfer-preview', capturedAt, live:false,hybridPreview:hybrid};
-  const account = saved.account_view;
+  const account = localTrading?.displayLogin?{...saved.account_view,login:localTrading.displayLogin}:saved.account_view;
   const index = await readFile(join(clientDir,'index.html'),'utf8');
   const reviewStyle='<style>:root{--transfer-review-bar:34px}body{padding-top:var(--transfer-review-bar)}#terminal{height:calc(100dvh - var(--transfer-review-bar));max-height:calc(100dvh - var(--transfer-review-bar));min-height:0}</style>';
   const banner = `<div id="transfer-preview-status" role="status" style="position:fixed;top:0;left:0;right:0;z-index:2147483647;background:#704800;color:white;padding:7px;text-align:center;font:13px Arial;pointer-events:none">ТЕСТОВАЯ КОПИЯ · ${readState ? "Котировки нового счёта" : "Снимок " + capturedAt} · Только просмотр</div>`;

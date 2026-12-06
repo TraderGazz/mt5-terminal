@@ -2,7 +2,8 @@ import {createSiteQuoteFeed} from './site-quote-feed.js';
 import {weekendValuationTime} from './transfer-weekend-snapshot.js';
 import {readSiteLocalLedger,closeSiteLocalPosition,openSiteLocalPosition,modifySiteLocalPosition,editSiteLocalAccount,editSiteLocalPosition,resetSiteLocalPositions} from './site-local-ledger.js';
 
-export function createSiteLocalReview({pool,saved,positions,baseUrl,now=Date.now,fetchImpl=fetch}){
+export function createSiteLocalReview({pool,saved,positions,baseUrl,now=Date.now,fetchImpl=fetch,displayLogin=null}){
+ if(displayLogin!==null&&!/^\d+$/.test(displayLogin))throw Error('Invalid displayed account number');
  const symbols=[...new Set(positions.map(p=>p.model.raw.symbol))];
  const conversions=[...new Set(positions.map(p=>p.model.valuation.conversionSymbol).filter(Boolean))];
  const feed=createSiteQuoteFeed({baseUrl,symbols,conversionSymbols:conversions,now,fetchImpl});
@@ -12,7 +13,7 @@ export function createSiteLocalReview({pool,saved,positions,baseUrl,now=Date.now
   const quotes=await feed.read({allowWeekendSnapshot:true});
   const clock=weekendValuationTime(quotes,new Set(symbols),now());
   const state=await tx(c=>readSiteLocalLedger(c,saved.id,quotes,{now:clock??now()}));
-  return {...state,quotes:[],source:status(quotes,clock)};
+  return {...state,account:displayLogin?{...state.account,login:displayLogin}:state.account,quotes:[],source:status(quotes,clock)};
  }
  async function close(body,actor){
   if(!Number.isSafeInteger(body?.ticket)||body.ticket<=0)throw Object.assign(Error('Некорректный тикет'),{status:400});
@@ -44,5 +45,5 @@ export function createSiteLocalReview({pool,saved,positions,baseUrl,now=Date.now
  const editAccount=(body,actor,reset=false)=>administrative((c,q,clock)=>editSiteLocalAccount(c,saved.id,body,actor,q,{now:clock,reset}));
  const editPosition=(ticket,body,actor,reset=false)=>administrative((c,q,clock)=>editSiteLocalPosition(c,saved.id,ticket,body,actor,q,{now:clock,reset}));
  const resetPositions=actor=>tx(c=>resetSiteLocalPositions(c,saved.id,actor));
- return {readState,close,open,modify,evaluateStops,editAccount,editPosition,resetPositions,candles:feed.candles,displayQuotes:feed.display};
+ return {displayLogin,readState,close,open,modify,evaluateStops,editAccount,editPosition,resetPositions,candles:feed.candles,displayQuotes:feed.display};
 }

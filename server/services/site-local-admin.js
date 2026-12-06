@@ -31,7 +31,8 @@ export function createSiteLocalAdmin({database,saved,readState,query,authRequire
  }
  router.get('/admin/branding',wrap(async(req,res)=>{
   const {rows}=await query('SELECT display_login,holder,company,server,access_server,email,phone FROM accounts WHERE account_number=$1',[String(saved.source_login)]);
-  res.json({branding:rows[0]||{display_login:saved.account_view.login,holder:saved.account_view.holder,company:saved.account_view.company,server:saved.account_view.server,access_server:saved.account_view.accessServer,email:'',phone:''}});
+  const branding=rows[0]||{display_login:saved.account_view.login,holder:saved.account_view.holder,company:saved.account_view.company,server:saved.account_view.server,access_server:saved.account_view.accessServer,email:'',phone:''};
+  res.json({branding:localTrading?.displayLogin?{...branding,display_login:localTrading.displayLogin}:branding});
  }));
  router.use('/admin',async(req,res,next)=>{
   if(!databasePaths.test(req.path))return res.status(409).json({error:'Этот раздел ещё не адаптирован к локальному учёту'});

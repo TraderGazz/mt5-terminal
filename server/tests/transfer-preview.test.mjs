@@ -55,12 +55,14 @@ test('local quote list is display-only and does not change server-valued positio
  const app=await createTransferPreviewApp({saved:{captured_at:'2026-12-06T18:00:00Z',account_view:account},
   positions:[],clientDir:directory,authRouter:express.Router(),authRequired,historyRouter:express.Router(),
   readState:async()=>({account,positions:[position],source:{live:false,marketClosed:true}}),
-  localTrading:{displayQuotes:async()=>listed},showReviewBanner:false});
+  localTrading:{displayLogin:'2000138707',displayQuotes:async()=>listed},showReviewBanner:false});
  const server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s));});
  const base='http://127.0.0.1:'+server.address().port;
  try{
   const html=await (await fetch(base+'/mobile/login')).text();
   assert.doesNotMatch(html,/transfer-preview-status|--transfer-review-bar|ТЕСТОВАЯ КОПИЯ/);
+  assert.equal((await (await fetch(base+'/api/account/public-branding')).json()).accountNumber,'2000138707');
+  assert.equal(account.login,'site'); // The financial capture remains untouched.
   assert.deepEqual((await (await fetch(base+'/api/quote-list')).json()).quotes,listed);
   assert.deepEqual((await (await fetch(base+'/api/quotes')).json()).quotes,[]);
   assert.deepEqual((await (await fetch(base+'/api/positions')).json()).positions,[position]);

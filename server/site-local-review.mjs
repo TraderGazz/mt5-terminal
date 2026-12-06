@@ -36,7 +36,7 @@ if(process.env.SITE_LOCAL_QUOTE_CONTAINER==='mt5-account-test-display'){
  if(!isIP(ip))throw Error('Quote container has no valid IP yet');
  quoteUrl='http://'+ip+':8890/v1';
 }
-const localTrading=createSiteLocalReview({pool,saved,positions,baseUrl:quoteUrl});
+const localTrading=createSiteLocalReview({pool,saved,positions,baseUrl:quoteUrl,displayLogin:String(saved.target_login)});
 const {query}=await import('./db.js');
 const {default:legacyAdmin}=await import('./routes/admin.js');
 const {default:tradesRouter}=await import('./routes/trades.js');
