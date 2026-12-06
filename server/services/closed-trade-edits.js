@@ -1,6 +1,6 @@
 // Runs on one transaction client. The row lock makes repeated/concurrent saves
 // compare against the last committed values, not a stale browser snapshot.
-export async function editTrade(client, id, fields, actor) {
+export async function editTrade(client, id, fields, actor, {siteLocal=false}={}) {
   const { rows: previous } = await client.query('SELECT * FROM trades WHERE id = $1 FOR UPDATE', [id]);
   if (!previous[0]) return null;
   const entries = Object.entries(fields);
@@ -14,7 +14,7 @@ export async function editTrade(client, id, fields, actor) {
   // Negative-ticket manual entries already affect account() directly. Recording
   // their delta here as well would double count it. Existing opening-position
   // overrides also remain in their original account_offsets mechanism.
-  if (BigInt(before.ticket || 0) > 0n && before.close_time && after.close_time
+  if ((BigInt(before.ticket || 0) > 0n || (siteLocal && before.source === 'site-local')) && before.close_time && after.close_time
       && ['buy', 'sell'].includes(before.deal_type)
       && ['buy', 'sell'].includes(after.deal_type)) {
     await client.query(

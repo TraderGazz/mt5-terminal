@@ -1,3 +1,5 @@
+import {editTrade} from '../services/closed-trade-edits.js';
+import {createSiteLocalAdmin} from '../services/site-local-admin.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
@@ -10,7 +12,7 @@ import {createTransferPreviewApp} from '../services/transfer-preview-app.js';
 import {readFile} from 'node:fs/promises';
 import {normalizePosition} from '../services/mt5-bridge/normalize.js';
 import {prepareTransfer,importPreparedTransfer} from '../services/transfer-staging.js';
-import {initializeSiteLocalLedger,readSiteLocalLedger,closeSiteLocalPosition,openSiteLocalPosition,modifySiteLocalPosition} from '../services/site-local-ledger.js';
+import {initializeSiteLocalLedger,readSiteLocalLedger,closeSiteLocalPosition,openSiteLocalPosition,modifySiteLocalPosition,editSiteLocalAccount,editSiteLocalPosition,resetSiteLocalPositions} from '../services/site-local-ledger.js';
 
 test('site-only PostgreSQL book: multiple concurrent closes, rollback, restart and stale quote safety',{skip:!process.env.TEST_DATABASE_URL},async()=>{
  const admin=new pg.Client({connectionString:process.env.TEST_DATABASE_URL});await admin.connect();
@@ -28,7 +30,7 @@ test('site-only PostgreSQL book: multiple concurrent closes, rollback, restart a
  const quotes={EURUSDrfd:{symbol:'EURUSDrfd',bid:1.111,ask:1.1112,time:new Date(now).toISOString()},USDRUBrfd:fx};
  const tx=async work=>{const c=await pool.connect();try{await c.query('BEGIN');const result=await work(c);await c.query('COMMIT');return result;}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}};
  try{
-  for(const path of ['init.sql','migrations/017_transfer_staging.sql','migrations/019_site_local_ledger.sql'])await pool.query(await readFile(new URL('../../database/'+path,import.meta.url),'utf8'));
+  for(const path of ['init.sql','migrations/014_closed_trade_edits.sql','migrations/017_transfer_staging.sql','migrations/019_site_local_ledger.sql','migrations/020_site_local_admin.sql'])await pool.query(await readFile(new URL('../../database/'+path,import.meta.url),'utf8'));
   const imported=await tx(c=>importPreparedTransfer(c,prepareTransfer(snapshot,'old','new',specifications),snapshot));
   const id=imported.id;
   await assert.rejects(tx(c=>initializeSiteLocalLedger(c,id,{'123':200000})),/complete margin/);
@@ -38,6 +40,35 @@ test('site-only PostgreSQL book: multiple concurrent closes, rollback, restart a
   const initial=await tx(c=>readSiteLocalLedger(c,id,quotes,{now}));
   assert.equal(initial.positions.length,2);assert.equal(initial.account.balance,1000000);
   assert.equal(initial.source.brokerTradingRequests,0);
+  const edited=await tx(c=>editSiteLocalAccount(c,id,{balance:initial.account.balance+100.25},'admin',quotes,{now}));
+  assert.equal(edited.balance,initial.account.balance+100.25);
+  assert.equal(edited.equity,initial.account.equity);
+  await tx(c=>editSiteLocalAccount(c,id,{balance:edited.balance},'admin',quotes,{now}));
+  assert.equal((await tx(c=>readSiteLocalLedger(c,id,quotes,{now}))).account.balance,edited.balance);
+  const cleared=await tx(c=>editSiteLocalAccount(c,id,{},'admin',quotes,{now,reset:true}));
+  assert.deepEqual(cleared,initial.account);
+  await assert.rejects(tx(c=>editSiteLocalAccount(c,id,{balance:NaN},'admin',quotes,{now})),/Некорректное/);
+  const target=initial.positions.find(p=>p.id===123);
+  await tx(c=>editSiteLocalPosition(c,id,123,{profit:target.profit+500,swap:target.swap+20},'admin',quotes,{now}));
+  let editedState=await tx(c=>readSiteLocalLedger(c,id,quotes,{now}));
+  assert.equal(editedState.positions.find(p=>p.id===123).profit,target.profit+500);
+  assert.equal(editedState.account.equity,initial.account.equity+520);
+  assert.equal(editedState.account.balance,initial.account.balance);
+  await tx(c=>editSiteLocalPosition(c,id,123,{volume:2},'admin',quotes,{now}));
+  const lotEdit=await tx(c=>readSiteLocalLedger(c,id,quotes,{now}));
+  assert.equal(lotEdit.positions.find(p=>p.id===123).volume,2);
+  assert.deepEqual(lotEdit.account,editedState.account);
+  await tx(c=>editSiteLocalPosition(c,id,123,{},'admin',quotes,{now,reset:true}));
+  assert.deepEqual((await tx(c=>readSiteLocalLedger(c,id,quotes,{now}))).account,initial.account);
+  await tx(c=>editSiteLocalPosition(c,id,124,{profit:12345},'admin',quotes,{now}));
+  assert.equal((await tx(c=>resetSiteLocalPositions(c,id,'admin'))).cleared,1);
+  assert.deepEqual((await tx(c=>readSiteLocalLedger(c,id,quotes,{now}))).account,initial.account);
+  // New manual history contributes once, and disappears again when the row is removed.
+  const {rows:[manual]}=await pool.query("INSERT INTO trades(ticket,deal_type,type,symbol,profit,swap,commission,close_time,count_in_balance) VALUES(-999999,'balance','','',100,0,0,now(),true) RETURNING id");
+  assert.equal((await tx(c=>readSiteLocalLedger(c,id,quotes,{now}))).account.balance,initial.account.balance+100);
+  await pool.query('DELETE FROM trades WHERE id=$1',[manual.id]);
+  assert.deepEqual((await tx(c=>readSiteLocalLedger(c,id,quotes,{now}))).account,initial.account);
+
   await assert.rejects(tx(c=>closeSiteLocalPosition(c,id,123,quotes,'admin',{now:now+61000})),/quote/);
   await pool.query("ALTER TABLE trades ADD CONSTRAINT fail_local CHECK(source<>'site-local') NOT VALID");
   await assert.rejects(tx(c=>closeSiteLocalPosition(c,id,123,quotes,'admin',{now})),/fail_local/);
@@ -54,6 +85,21 @@ test('site-only PostgreSQL book: multiple concurrent closes, rollback, restart a
   assert.equal(after.account.margin,0);
   assert.equal(after.account.freeMargin,initial.account.freeMargin+200000);
   assert.equal(after.account.floatingProfit,0);
+  const {rows:[localHistory]}=await pool.query('SELECT * FROM trades ORDER BY id LIMIT 1');
+  await tx(c=>editTrade(c,localHistory.id,{profit:Number(localHistory.profit)+1},'admin',{siteLocal:true}));
+  const historyEdited=await tx(c=>readSiteLocalLedger(c,id,{}, {now}));
+  assert.equal(historyEdited.account.balance,after.account.balance+1);
+  assert.equal(historyEdited.account.equity,after.account.equity+1);
+  await tx(c=>editTrade(c,localHistory.id,{profit:Number(localHistory.profit)+1},'admin',{siteLocal:true}));
+  assert.equal((await tx(c=>readSiteLocalLedger(c,id,{}, {now}))).account.balance,historyEdited.account.balance);
+  await tx(c=>editTrade(c,localHistory.id,{profit:Number(localHistory.profit)},'admin',{siteLocal:true}));
+  assert.deepEqual((await tx(c=>readSiteLocalLedger(c,id,{}, {now}))).account,after.account);
+  const check=await pool.connect();await check.query('BEGIN');
+  try{
+   await check.query('DELETE FROM trades WHERE id=$1',[localHistory.id]);
+   assert.equal((await closeSiteLocalPosition(check,id,Number(localHistory.position_id),{},'admin',{now})).repeated,true);
+  }finally{await check.query('ROLLBACK');check.release();}
+
   // Repeat after restart needs neither a market quote nor an upstream connection.
   const repeated=await tx(c=>closeSiteLocalPosition(c,id,124,{},'admin',{now:now+999999}));
   assert.equal(repeated.repeated,true);
@@ -90,7 +136,8 @@ test('site-only PostgreSQL book: multiple concurrent closes, rollback, restart a
   await writeFile(join(directory,'index.html'),'<body>mobile</body>');
   for(const file of ['index.html','login.html'])await writeFile(join(desktop,file),'<body>pc</body>');
   const auth=(req,res,next)=>{if(!req.headers.authorization)return res.status(401).json({});req.user={sub:'1',role:req.headers.authorization==='Bearer admin'?'admin':'viewer'};next();};
-  const app=await createTransferPreviewApp({saved,positions:stored,clientDir:directory,desktopDir:desktop,authRouter:express.Router(),authRequired:auth,historyRouter:express.Router(),readState:local.readState,localTrading:local});
+  const siteAdminRouter=createSiteLocalAdmin({database,saved,readState:local.readState,query:(...args)=>pool.query(...args),authRequired:auth,requireAdmin:(req,res,next)=>req.user.role==='admin'?next():res.sendStatus(403),legacyAdmin:express.Router(),tradesRouter:express.Router(),mailRouter:express.Router(),localTrading:local});
+  const app=await createTransferPreviewApp({saved,positions:stored,clientDir:directory,desktopDir:desktop,authRouter:express.Router(),authRequired:auth,historyRouter:express.Router(),readState:local.readState,localTrading:local,siteAdminRouter});
   const server=app.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));
   try{
    const base='http://127.0.0.1:'+server.address().port;
@@ -99,6 +146,17 @@ test('site-only PostgreSQL book: multiple concurrent closes, rollback, restart a
    assert.equal((await fetch(base+'/api/positions')).status,401);
    const openResponse=await post('/trading/open',{...body,clientRequestId:'http-open-001'});assert.equal(openResponse.status,200);
    const openedHttp=await openResponse.json();
+   const patch=(path,body,role='admin')=>fetch(base+'/api'+path,{method:'PATCH',headers:{Authorization:'Bearer '+role,'Content-Type':'application/json'},body:JSON.stringify(body)});
+   const balanceBefore=(await local.readState()).account.balance;
+   assert.equal((await patch('/admin/balance',{balance:balanceBefore+1},'viewer')).status,403);
+   assert.equal((await patch('/admin/balance',{balance:balanceBefore+1})).status,200);
+   assert.equal((await local.readState()).account.balance,balanceBefore+1);
+   assert.equal((await patch('/admin/balance',{balance:balanceBefore})).status,200);
+   assert.equal((await patch('/trading/position/'+openedHttp.order,{profit:123.45},'viewer')).status,403);
+   assert.equal((await patch('/trading/position/'+openedHttp.order,{profit:123.45})).status,200);
+   assert.equal((await local.readState()).positions[0].profit,123.45);
+   assert.equal((await fetch(base+'/api/trading/position/'+openedHttp.order,{method:'DELETE',headers:{Authorization:'Bearer admin'}})).status,200);
+
    const data=await(await fetch(base+'/api/positions',{headers:{Authorization:'Bearer admin'}})).json();assert.equal(data.count,1);
    assert.equal((await post('/trading/position/'+openedHttp.order+'/modify',{stopLoss:1.1,takeProfit:1.12})).status,200);
    assert.equal((await post('/trading/close',{ticket:openedHttp.order})).status,200);

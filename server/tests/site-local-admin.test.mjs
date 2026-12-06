@@ -37,7 +37,7 @@ test('isolated admin routes serve database sections without exposing broker fina
   assert.equal((await fetch(base+'/api/admin/sessions/revoke-all',{method:'POST',headers:{Authorization:'Bearer viewer'}})).status,403);
   assert.equal(revokes,0);
   assert.equal((await fetch(base+'/api/admin/sessions/revoke-all',{method:'POST',headers})).status,200);assert.equal(revokes,1);
-  for(const [method,path] of [['PATCH','/api/admin/balance'],['DELETE','/api/admin/balance'],['PATCH','/api/admin/sync-settings'],['POST','/api/trades'],['PATCH','/api/trades/123']]){
+  for(const [method,path] of [['PATCH','/api/admin/balance'],['DELETE','/api/admin/balance'],['PATCH','/api/admin/sync-settings']]){
    assert.ok([403,409].includes((await fetch(base+path,{method,headers})).status),method+' '+path);
   }
  }finally{await new Promise(r=>server.close(r));await rm(dir,{recursive:true,force:true});}

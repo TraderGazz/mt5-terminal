@@ -1,3 +1,4 @@
+import {applyPositionOverride,buildPositionOverride} from './position-view.js';
 import {addMoney,roundMoney} from './money.js';
 import {createSourceCompatibleValuation} from './transfer-source-valuation.js';
 import {valueTransferredPosition} from './transfer-staging.js';
@@ -16,7 +17,7 @@ export async function initializeSiteLocalLedger(client,snapshotId,allocations){
  if(!positions.length||keys.length!==positions.length||positions.some(p=>p.status!=='open'||!Object.hasOwn(allocations,String(p.original_ticket))||!Number.isFinite(allocations[p.original_ticket])||allocations[p.original_ticket]<0))throw Error('Explicit complete margin allocation required');
  const rawMargin=Number(saved.payload.brokerAccount.margin);
  if(!Number.isFinite(rawMargin)||rawMargin<0||addMoney(...Object.values(allocations))!==roundMoney(rawMargin))throw Error('Margin allocation must match captured broker margin');
- const result=await client.query('INSERT INTO site_local_sessions(snapshot_id,margin_allocations) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING snapshot_id',[snapshotId,allocations]);
+ const result=await client.query(`INSERT INTO site_local_sessions(snapshot_id,margin_allocations,history_reference) SELECT $1,$2,(SELECT COALESCE(SUM(profit+swap+commission),0) FROM trades WHERE ticket<0 AND count_in_balance AND deal_type IN ('buy','sell','balance','withdrawal'))+(SELECT COALESCE(SUM(delta),0) FROM closed_trade_edits) ON CONFLICT DO NOTHING RETURNING snapshot_id`,[snapshotId,allocations]);
  if(!result.rowCount){const {rows:[old]}=await client.query('SELECT margin_allocations FROM site_local_sessions WHERE snapshot_id=$1',[snapshotId]);if(keys.some(k=>old.margin_allocations[k]!==allocations[k]))throw Error('Existing margin allocation is immutable');}
 }
 
@@ -27,7 +28,12 @@ async function load(client,snapshotId,lock=false){
  if(!saved||!session)throw Error('Site-local session absent');
  const {rows:positions}=await client.query('SELECT * FROM transferred_positions WHERE snapshot_id=$1 ORDER BY original_ticket',[snapshotId]);
  const {rows:settlements}=await client.query('SELECT * FROM site_local_settlements WHERE snapshot_id=$1',[snapshotId]);
- return {saved,session,positions,settlements};
+ const {rows:[history]}=await client.query(`SELECT (
+  SELECT COALESCE(SUM(profit+swap+commission),0) FROM trades
+  WHERE ticket<0 AND count_in_balance AND deal_type IN ('buy','sell','balance','withdrawal')
+ )+(SELECT COALESCE(SUM(delta),0) FROM closed_trade_edits) AS total`);
+ const historyDelta=session.history_reference==null?0:addMoney(Number(history.total),-Number(session.history_reference));
+ return {saved,session,positions,settlements,historyDelta};
 }
 function project(book,quotes,now){
  const {saved,positions,settlements}=book;
@@ -53,8 +59,10 @@ function project(book,quotes,now){
  realized=addMoney(...settlements.map(s=>Number(s.total)));
  const effectiveRawMargin=addMoney(rawMargin,-released,reserved);
  const level=effectiveRawMargin>0?roundMoney((rawEquity+brokerDelta)/effectiveRawMargin*100+baseline.marginLevel-rawLevel):0;
- return {positions:views,account:{...baseline,balance:addMoney(baseline.balance,realized),equity:addMoney(baseline.equity,delta),
-  floatingProfit:addMoney(baseline.floatingProfit,delta,-realized),margin,freeMargin:addMoney(baseline.freeMargin,delta,released,-reserved),marginLevel:level},
+ const offsets=book.session.admin_offsets||{};
+ const historyDelta=book.historyDelta||0;
+ return {positions:views,account:{...baseline,balance:addMoney(baseline.balance,realized,offsets.balance||0,historyDelta),equity:addMoney(baseline.equity,delta,offsets.equity||0,historyDelta),
+  floatingProfit:addMoney(baseline.floatingProfit,delta,-realized),margin:addMoney(margin,offsets.margin||0),freeMargin:addMoney(baseline.freeMargin,delta,released,-reserved,offsets.freeMargin||0,historyDelta),marginLevel:addMoney(level,offsets.marginLevel||0)},
   source:{mode:'site-local',brokerTradingRequests:0}};
 }
 async function completedBook(client,snapshotId,lock=false){
@@ -78,12 +86,18 @@ export async function closeSiteLocalPosition(client,snapshotId,ticket,quotes,act
  const position=book.positions.find(p=>String(p.original_ticket)===String(ticket));
  if(!position)throw Error('Position absent');
  const prior=book.settlements.find(s=>String(s.position_id)===String(position.id));
- if(prior){const {rows:[history]}=await client.query('SELECT * FROM trades WHERE ticket=$1',[prior.history_ticket]);if(!history)throw Error('History absent');return {history,repeated:true};}
+ if(prior){
+  const {rows:[history]}=await client.query('SELECT * FROM trades WHERE ticket=$1',[prior.history_ticket]);
+  if(history)return {history,repeated:true};
+  const {rows:[closure]}=await client.query('SELECT * FROM transferred_position_closures WHERE position_id=$1',[position.id]);
+  if(!closure)throw Error('Closure absent');
+  return {closure,history:{close_price:closure.close_price},repeated:true};
+ }
  const valued=valueLocalPosition(book.saved,position,quotes,now);const displayed=valued.positions[0];
  const closure=await closeTransferredPosition(client,position.id,quotes,actor,{now,valuePosition:()=>displayed});
  const historyTicket=(-7000000000000000n-BigInt(position.id)).toString();
  if(!Number.isSafeInteger(Number(historyTicket)))throw Error('History ticket outside safe range');
- const p=position.model.view;
+ const p=displayed;
  const {rows:[history]}=await client.query(`INSERT INTO trades(ticket,position_id,symbol,type,deal_type,volume,open_price,close_price,profit,swap,commission,open_time,close_time,stop_loss,take_profit,is_edited,source,count_in_balance)
  VALUES($1,$2,$3,$4,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,TRUE,'site-local',FALSE) RETURNING *`,
  [historyTicket,ticket,p.symbol,p.type,p.volume,p.openPrice,closure.close_price,closure.profit,closure.swap,closure.commission,p.openTime,closure.closed_at,p.stopLoss,p.takeProfit]);
@@ -95,7 +109,7 @@ export async function closeSiteLocalPosition(client,snapshotId,ticket,quotes,act
  return {closure,history,repeated:false};
 }
 
-function valueLocalPosition(saved,position,quotes,now){
+function originalLocalValue(saved,position,quotes,now){
  if(position.model.siteLocalNew){
   const view=valueTransferredPosition(position.model,quotes,{now});
   const total=addMoney(view.profit,view.swap,view.commission);
@@ -104,6 +118,13 @@ function valueLocalPosition(saved,position,quotes,now){
  const value=createSourceCompatibleValuation(saved,[position]);
  if(!value)throw Error('Source-compatible valuation required');
  return value(quotes,{now});
+}
+function valueLocalPosition(saved,position,quotes,now){
+ const value=originalLocalValue(saved,position,quotes,now);
+ if(!position.model.siteAdminOverride)return value;
+ const before=value.positions[0],after=applyPositionOverride(before,position.model.siteAdminOverride);
+ const delta=addMoney(after.profit,-before.profit,after.swap,-before.swap);
+ return {...value,positions:[after],accountDelta:addMoney(value.accountDelta,delta)};
 }
 function levels(type,price,stopLoss,takeProfit){
  for(const n of [stopLoss,takeProfit])if(typeof n!=='number'||!Number.isFinite(n)||n<0)throw Error('Invalid SL/TP');
@@ -155,4 +176,53 @@ export async function modifySiteLocalPosition(client,snapshotId,ticket,body,quot
  const model=position.model;model.raw={...model.raw,stopLoss:sl,takeProfit:tp};model.view={...model.view,stopLoss:sl,takeProfit:tp};
  await client.query('UPDATE transferred_positions SET model=$1 WHERE id=$2',[model,position.id]);
  return {ticket,sl,tp};
+}
+
+
+// Administrative changes never use account balances or orders from the broker.
+// The snapshot row lock serializes changes with opening/closing local positions.
+export async function editSiteLocalAccount(client,snapshotId,patch,actor,quotes,{now=Date.now(),reset=false}={}){
+ await guard(client);const book=await completedBook(client,snapshotId,true);
+ const current=project(book,quotes,now).account;
+ const before=book.session.admin_offsets||{},offsets=reset?{}:{...before};
+ const fields={balance:'balance',equity:'equity',margin:'margin',free_margin:'freeMargin',margin_level:'marginLevel'};
+ let changed=reset;
+ if(!reset)for(const [input,key] of Object.entries(fields)){
+  if(patch?.[input]===undefined)continue;
+  const target=patch[input];
+  if(typeof target!=='number'||!Number.isFinite(target)||Math.abs(target)>999999999999)throw Object.assign(Error('Некорректное значение '+input),{status:400});
+  offsets[key]=addMoney(before[key]||0,target,-current[key]);changed=true;
+ }
+ if(!changed)throw Object.assign(Error('Нет полей для изменения'),{status:400});
+ await client.query('UPDATE site_local_sessions SET admin_offsets=$1 WHERE snapshot_id=$2',[offsets,snapshotId]);
+ await client.query('INSERT INTO site_local_admin_audit(snapshot_id,actor,action,before_data,after_data) VALUES($1,$2,$3,$4,$5)',[snapshotId,String(actor),reset?'reset-account':'edit-account',before,offsets]);
+ book.session.admin_offsets=offsets;
+ return project(book,quotes,now).account;
+}
+export async function editSiteLocalPosition(client,snapshotId,ticket,patch,actor,quotes,{now=Date.now(),reset=false}={}){
+ await guard(client);const book=await completedBook(client,snapshotId,true);
+ const p=book.positions.find(p=>String(p.original_ticket)===String(ticket)&&p.status==='open');
+ if(!p)throw Object.assign(Error('Открытая позиция не найдена'),{status:404});
+ const model=p.model,prior=model.siteAdminOverride||{};
+ if(reset)delete model.siteAdminOverride;
+ else{
+  if(!['openPrice','profit','swap','volume'].some(k=>patch?.[k]!==undefined))throw Object.assign(Error('Нет полей для изменения'),{status:400});
+  const raw=originalLocalValue(book.saved,p,quotes,now).positions[0];
+  try{model.siteAdminOverride=buildPositionOverride(raw,prior,patch);}catch(e){throw Object.assign(e,{status:400});}
+  if(model.siteAdminOverride.openPriceOverride!=null&&model.siteAdminOverride.openPriceOverride<=0)throw Object.assign(Error('Цена должна быть положительной'),{status:400});
+ }
+ await client.query('UPDATE transferred_positions SET model=$1 WHERE id=$2',[model,p.id]);
+ await client.query('INSERT INTO site_local_admin_audit(snapshot_id,actor,action,before_data,after_data) VALUES($1,$2,$3,$4,$5)',[snapshotId,String(actor),reset?'reset-position':'edit-position',{ticket,override:prior},{ticket,override:model.siteAdminOverride||{}}]);
+ return {ticket,...(model.siteAdminOverride||{}),cleared:reset};
+}
+
+export async function resetSiteLocalPositions(client,snapshotId,actor){
+ await guard(client);const book=await completedBook(client,snapshotId,true);let cleared=0;
+ for(const p of book.positions){
+  if(p.status!=='open'||!p.model.siteAdminOverride)continue;
+  const before=p.model.siteAdminOverride;delete p.model.siteAdminOverride;
+  await client.query('UPDATE transferred_positions SET model=$1 WHERE id=$2',[p.model,p.id]);
+  await client.query('INSERT INTO site_local_admin_audit(snapshot_id,actor,action,before_data,after_data) VALUES($1,$2,$3,$4,$5)',[snapshotId,String(actor),'reset-position',{ticket:p.original_ticket,override:before},{ticket:p.original_ticket,override:{}}]);cleared++;
+ }
+ return {cleared};
 }

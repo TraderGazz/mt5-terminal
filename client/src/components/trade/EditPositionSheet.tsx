@@ -121,7 +121,7 @@ export default function EditPositionSheet({
                   onClick={onReset}
                   className="h-[44px] w-full rounded-[12px] bg-white text-[16px] font-semibold text-text-secondary active:bg-[#F2F2F7] disabled:opacity-40"
                 >
-                  Сбросить к реальным
+                  {import.meta.env.VITE_SITE_LOCAL_QUOTES === 'true' ? 'К перенесённым значениям' : 'Сбросить к реальным'}
                 </button>
                 <button
                   type="button"

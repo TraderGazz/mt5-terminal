@@ -167,7 +167,7 @@ function RealBalanceSection({ showToast }: { showToast: (msg: string) => void })
             </p>
             <div className="mt-1 flex justify-end gap-2">
               <AdminButton variant="secondary" onClick={() => setResetOpen(true)} disabled={saving}>
-                Сбросить к реальным
+                {import.meta.env.VITE_SITE_LOCAL_QUOTES === 'true' ? 'К перенесённым значениям' : 'Сбросить к реальным'}
               </AdminButton>
               <AdminButton onClick={() => setConfirmOpen(true)} disabled={saving}>
                 Сохранить
@@ -240,7 +240,7 @@ function RealBalanceSection({ showToast }: { showToast: (msg: string) => void })
         }
       >
         <p className="text-[14px] leading-[20px] text-black">
-          Показатели вернутся к настоящим показаниям моста, ручная правка удалится.
+          {import.meta.env.VITE_SITE_LOCAL_QUOTES === 'true' ? 'Новые правки будут удалены. Счёт вернётся к перенесённой базе с учётом последующих операций и котировок.' : 'Показатели вернутся к настоящим показаниям моста, ручная правка удалится.'}
         </p>
       </AdminModal>
     </div>

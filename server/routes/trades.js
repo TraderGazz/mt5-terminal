@@ -118,7 +118,7 @@ router.patch('/:id', canEdit, async (req, res) => {
     return res.status(400).json({ error: 'No editable fields provided' });
   }
   try {
-    const trade = await withTransaction((client) => editTrade(client, req.params.id, fields, req.user.login));
+    const trade = await withTransaction((client) => editTrade(client, req.params.id, fields, req.user.login, {siteLocal:!!res.locals.siteLocalLedger}));
     if (!trade) return res.status(404).json({ error: 'Trade not found' });
     res.json({ trade });
   } catch (err) {

@@ -1,3 +1,5 @@
+import {execFileSync} from 'node:child_process';
+import {isIP} from 'node:net';
 import {createSiteLocalAdmin} from './services/site-local-admin.js';
 import dotenv from 'dotenv';
 import pg from 'pg';
@@ -22,12 +24,18 @@ if(!saved)throw Error('Snapshot absent');
 const {rows:positions}=await pool.query('SELECT * FROM transferred_positions WHERE snapshot_id=$1 ORDER BY original_ticket',[saved.id]);
 const {initDb,isDbReady}=await import('./db.js');const {default:authRouter,authRequired,requireRole}=await import('./routes/auth.js');const {default:historyRouter}=await import('./routes/history.js');
 initDb();for(let i=0;i<50&&!isDbReady();i++)await new Promise(r=>setTimeout(r,100));if(!isDbReady())throw Error('Local database unavailable');
-const localTrading=createSiteLocalReview({pool,saved,positions,baseUrl:process.env.SITE_LOCAL_QUOTE_URL});
+let quoteUrl=process.env.SITE_LOCAL_QUOTE_URL;
+if(process.env.SITE_LOCAL_QUOTE_CONTAINER==='mt5-account-test-display'){
+ const ip=execFileSync('docker',['inspect','-f','{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}','mt5-account-test-display'],{encoding:'utf8',timeout:10000}).trim();
+ if(!isIP(ip))throw Error('Quote container has no valid IP yet');
+ quoteUrl='http://'+ip+':8890/v1';
+}
+const localTrading=createSiteLocalReview({pool,saved,positions,baseUrl:quoteUrl});
 const {query}=await import('./db.js');
 const {default:legacyAdmin}=await import('./routes/admin.js');
 const {default:tradesRouter}=await import('./routes/trades.js');
 const {default:mailRouter}=await import('./routes/mail.js');
-const siteAdminRouter=createSiteLocalAdmin({database,saved,readState:localTrading.readState,query,authRequired,requireAdmin:requireRole('admin'),legacyAdmin,tradesRouter,mailRouter});
+const siteAdminRouter=createSiteLocalAdmin({database,saved,readState:localTrading.readState,query,authRequired,requireAdmin:requireRole('admin'),legacyAdmin,tradesRouter,mailRouter,localTrading});
 const app=await createTransferPreviewApp({saved,positions,clientDir,desktopDir,authRouter,authRequired,historyRouter,readState:localTrading.readState,quoteCheck:{candles:localTrading.candles},localTrading,siteAdminRouter});
 const server=app.listen(4005,'127.0.0.1',()=>console.log('[site-local] localhost:4005; isolated site-only book'));
 const stopFeed=attachTransferPreviewFeed(server,{readState:localTrading.readState,authRequired});

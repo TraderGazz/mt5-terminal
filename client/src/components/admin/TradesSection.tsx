@@ -385,7 +385,7 @@ function TradingView({ showToast }: { showToast: (msg: string) => void }) {
         footer={
           <>
             <AdminButton variant="secondary" onClick={resetEdit} disabled={savingEdit}>
-              Сбросить к реальным
+              {import.meta.env.VITE_SITE_LOCAL_QUOTES === 'true' ? 'К перенесённым значениям' : 'Сбросить к реальным'}
             </AdminButton>
             <AdminButton onClick={submitEdit} disabled={savingEdit}>
               {savingEdit ? 'Сохраняю…' : 'Сохранить'}

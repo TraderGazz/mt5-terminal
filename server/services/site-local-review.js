@@ -1,6 +1,6 @@
 import {createSiteQuoteFeed} from './site-quote-feed.js';
 import {weekendValuationTime} from './transfer-weekend-snapshot.js';
-import {readSiteLocalLedger,closeSiteLocalPosition,openSiteLocalPosition,modifySiteLocalPosition} from './site-local-ledger.js';
+import {readSiteLocalLedger,closeSiteLocalPosition,openSiteLocalPosition,modifySiteLocalPosition,editSiteLocalAccount,editSiteLocalPosition,resetSiteLocalPositions} from './site-local-ledger.js';
 
 export function createSiteLocalReview({pool,saved,positions,baseUrl,now=Date.now,fetchImpl=fetch}){
  const symbols=[...new Set(positions.map(p=>p.model.raw.symbol))];
@@ -36,5 +36,13 @@ export function createSiteLocalReview({pool,saved,positions,baseUrl,now=Date.now
   }
   return {closed};
  }
- return {readState,close,open,modify,evaluateStops,candles:feed.candles,displayQuotes:feed.display};
+ async function administrative(fn){
+  const quotes=await feed.read({allowWeekendSnapshot:true});
+  const clock=weekendValuationTime(quotes,new Set(symbols),now());
+  return tx(c=>fn(c,quotes,clock??now()));
+ }
+ const editAccount=(body,actor,reset=false)=>administrative((c,q,clock)=>editSiteLocalAccount(c,saved.id,body,actor,q,{now:clock,reset}));
+ const editPosition=(ticket,body,actor,reset=false)=>administrative((c,q,clock)=>editSiteLocalPosition(c,saved.id,ticket,body,actor,q,{now:clock,reset}));
+ const resetPositions=actor=>tx(c=>resetSiteLocalPositions(c,saved.id,actor));
+ return {readState,close,open,modify,evaluateStops,editAccount,editPosition,resetPositions,candles:feed.candles,displayQuotes:feed.display};
 }

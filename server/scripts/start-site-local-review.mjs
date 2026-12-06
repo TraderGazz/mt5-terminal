@@ -14,6 +14,7 @@ const url=new URL(source);url.pathname='/'+database;
 const pool=new pg.Pool({connectionString:url.href,max:3});let saved,positions;
 try{
  await pool.query(await readFile(new URL('../../database/migrations/019_site_local_ledger.sql',import.meta.url),'utf8'));
+ await pool.query(await readFile(new URL('../../database/migrations/020_site_local_admin.sql',import.meta.url),'utf8'));
  ({rows:[saved]}=await pool.query('SELECT * FROM transfer_snapshots ORDER BY id DESC LIMIT 1'));
  if(!saved)throw Error('Snapshot absent');
  ({rows:positions}=await pool.query('SELECT * FROM transferred_positions WHERE snapshot_id=$1 ORDER BY original_ticket',[saved.id]));
@@ -28,10 +29,10 @@ const root='/root/mt5-account-test/site-local-review';const client=root+'/previe
 await mkdir(client,{recursive:true,mode:0o700});await mkdir(desktop,{recursive:true,mode:0o700});
 await run('npm',['--workspace','client','run','build','--','--outDir',client,'--emptyOutDir'],{...process.env,VITE_DATA_SOURCE:'api',VITE_SITE_LOCAL_QUOTES:'true',VITE_API_URL:'/api',VITE_WS_URL:'',VITE_SYMBOL:'EURUSDrfd',VITE_VIEWER_CAN_CLOSE:'false',VITE_DEPOSIT_LEDGER_ENABLED:'true'});
 await run('npm',['--workspace','desktop','run','build','--','--outDir',desktop,'--emptyOutDir']);
-const env={...process.env,SITE_LOCAL_DATABASE:database,SITE_LOCAL_QUOTE_URL:baseUrl,SITE_LOCAL_CLIENT_DIR:client,SITE_LOCAL_DESKTOP_DIR:desktop};
+const env={...process.env,SITE_LOCAL_DATABASE:database,SITE_LOCAL_QUOTE_URL:baseUrl,SITE_LOCAL_QUOTE_CONTAINER:'mt5-account-test-display',SITE_LOCAL_CLIENT_DIR:client,SITE_LOCAL_DESKTOP_DIR:desktop};
 const exists=await new Promise(resolve=>{const p=spawn('pm2',['describe','mt5-site-local-review'],{stdio:'ignore'});p.once('error',()=>resolve(false));p.once('exit',code=>resolve(code===0));});
-if(exists)await run('pm2',['restart','mt5-site-local-review','--update-env'],env);
-else await run('pm2',['start',fileURLToPath(new URL('../site-local-review.mjs',import.meta.url)),'--name','mt5-site-local-review'],env);
+if(exists)await run('pm2',['restart','mt5-site-local-review','--update-env','--restart-delay','5000','--max-restarts','100'],env);
+else await run('pm2',['start',fileURLToPath(new URL('../site-local-review.mjs',import.meta.url)),'--name','mt5-site-local-review','--restart-delay','5000','--max-restarts','100'],env);
 let ready=false;
 for(let i=0;i<30;i++){try{const r=await fetch('http://127.0.0.1:4005/api/health',{signal:AbortSignal.timeout(1000)});const d=await r.json();if(d.source?.siteLocal){ready=true;break;}}catch{}await new Promise(r=>setTimeout(r,500));}
 if(!ready)throw Error('Inspect pm2 logs mt5-site-local-review');
