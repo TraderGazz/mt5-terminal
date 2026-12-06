@@ -591,8 +591,7 @@ router.get('/report', wrap(async (req, res) => {
       'SELECT account_number, holder, company, server, currency FROM accounts ORDER BY id LIMIT 1'
     );
     const stored = accRows[0] || null;
-    const bridge = getBridge();
-    const acc = await bridge.account();
+    const acc = res.locals.siteLocalAccount ?? await getBridge().account();
     meta = {
       holder: stored?.holder || acc.name || '',
       login: acc.login || stored?.account_number || '',

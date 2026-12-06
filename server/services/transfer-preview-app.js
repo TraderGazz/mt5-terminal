@@ -1,9 +1,10 @@
+import {siteAdminWriteAllowed} from './site-local-admin.js';
 import express from 'express';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { roundMoney } from './money.js';
 
-export async function createTransferPreviewApp({ saved, positions, clientDir, authRouter, authRequired, historyRouter, quoteCheck, readState, closeUi, desktopDir, hybrid=false,localTrading }) {
+export async function createTransferPreviewApp({ saved, positions, clientDir, authRouter, authRequired, historyRouter, quoteCheck, readState, closeUi, desktopDir, hybrid=false,localTrading,siteAdminRouter }) {
   const capturedAt = new Date(saved.captured_at).toISOString();
   const source = {mode:hybrid?'transfer-hybrid-review':'transfer-preview', capturedAt, live:false,hybridPreview:hybrid};
   const account = saved.account_view;
@@ -39,6 +40,7 @@ export async function createTransferPreviewApp({ saved, positions, clientDir, au
     next();
   });
   app.use('/api',(req,res,next)=>{
+    if(siteAdminRouter&&siteAdminWriteAllowed(req.method,req.path))return next();
     if(localTrading&&req.method==='POST'&&(/^\/trading\/(open|close)$/.test(req.path)||/^\/trading\/position\/\d+\/modify$/.test(req.path)))return next();
     if (closeUi&&req.method==='POST'&&['/trading/close','/transfer/rehearsal/restore'].includes(req.path)) return next();
     if (['GET','HEAD'].includes(req.method) || (req.method === 'POST' && req.path === '/auth/login')) return next();
@@ -51,6 +53,7 @@ export async function createTransferPreviewApp({ saved, positions, clientDir, au
     catch(error){res.status(503).json({live:false,stale:error.code!=='TARGET_TRADES_NOT_ENABLED',reason:error.code==='TARGET_TRADES_NOT_ENABLED'?error.code:'FEED_UNAVAILABLE'});}
   });
   app.use('/api/auth',authRouter);
+  if(siteAdminRouter)app.use('/api',siteAdminRouter);
   app.get('/api/account/public-branding',(req,res)=>res.json({
     company:account.company,server:account.server,accessServer:account.accessServer,accountNumber:account.login,
   }));
