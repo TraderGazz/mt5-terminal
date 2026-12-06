@@ -43,7 +43,7 @@ test('database fingerprint uses only fixed table names and read-only statements'
  assert.deepEqual(a,await databaseFingerprint(client));
 });
 
-import {runPrimaryCutover} from '../services/site-local-cutover-flow.js';
+import {runPrimaryCutover,waitForNginxRoute} from '../services/site-local-cutover-flow.js';
 test('cutover order keeps writes blocked through verification and restores failures before release',async()=>{
  const order=[];const steps={};
  for(const name of ['preflight','maintenance','freezeAndBackup','readOnly','verify','saveStartup','complete','rollback'])steps[name]=async()=>{order.push(name);};
@@ -65,4 +65,18 @@ test('ambiguous release and post-release failures never restore a stale financia
  steps.release=async mark=>mark();steps.complete=async()=>{throw Error('journal failure');};
  await assert.rejects(runPrimaryCutover(steps),e=>e.publicWritesMayBeEnabled===true);
  assert.equal(rollback,false);
+});
+
+test('Nginx readiness waits through old maintenance workers and requires the expected route and status',async()=>{
+ let attempts=0;
+ const probes=['HTTP/1.1 503 Service Unavailable\r\nX-Terminal-Route: maintenance-20261206\r\nstatus:503','HTTP/1.1 200 OK\r\nX-Terminal-Route: site-local-readonly-20261206\r\nstatus:200'];
+ await waitForNginxRoute(()=>probes[attempts++],'readonly',{attempts:2,pause:async()=>{}});
+ assert.equal(attempts,2);
+ await assert.rejects(waitForNginxRoute(()=>probes[0],'readonly',{attempts:2,pause:async()=>{}}),/did not activate readonly/);
+ await assert.rejects(waitForNginxRoute(()=>'X-Terminal-Route: site-local-readonly-20261206\r\nstatus:503','readonly',{attempts:1}),/did not activate/);
+ await waitForNginxRoute(()=>'status:200','original',{attempts:1});
+ const readonly=primarySiteConfig(config,{readOnly:true}),opened=primarySiteConfig(config);
+ assert.match(readonly,/X-Terminal-Route site-local-readonly-20261206 always/);
+ assert.match(opened,/X-Terminal-Route site-local-open-20261206 always/);
+ assert.match(maintenanceConfig(config),/X-Terminal-Route maintenance-20261206 always/);
 });

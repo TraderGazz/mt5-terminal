@@ -8,13 +8,14 @@ export function inspectPrimaryConfig(source){
 }
 export function maintenanceConfig(source){
  inspectPrimaryConfig(source);
- return source.replace(NAME,NAME+'\n    # Primary cutover: temporary maintenance\n    add_header Retry-After 60 always;\n    return 503;');
+ return source.replace(NAME,NAME+'\n    # Primary cutover: temporary maintenance\n    add_header X-Terminal-Route maintenance-20261206 always;\n    add_header Retry-After 60 always;\n    return 503;');
 }
 export function primarySiteConfig(source,{readOnly=false}={}){
  const {start,ssl}=inspectPrimaryConfig(source);
  let rules=`server {
     ${NAME}
     # site-local-primary-20261206
+    add_header X-Terminal-Route site-local-${readOnly?'readonly':'open'}-20261206 always;
     location = / { return 302 /mobile/trade; }
     location = /mobile { return 301 /mobile/; }
     location = /pc { return 301 /pc/; }

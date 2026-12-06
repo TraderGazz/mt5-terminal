@@ -6,7 +6,7 @@ import {readFile,writeFile,mkdir,copyFile,realpath,stat,rename,chown,open,unlink
 import {spawn,execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {isIP} from 'node:net';
-import {runPrimaryCutover} from '../services/site-local-cutover-flow.js';
+import {runPrimaryCutover,waitForNginxRoute} from '../services/site-local-cutover-flow.js';
 import {databaseFingerprint,assertFingerprints,assertAccount,assertPositions} from '../services/site-local-cutover-check.js';
 import {inspectPrimaryConfig,maintenanceConfig,primarySiteConfig} from '../services/site-local-cutover-config.js';
 
@@ -39,6 +39,11 @@ async function replaceConfig(contents){
  await writeFile(temp,contents,{mode:metadata.mode&0o777});await chown(temp,metadata.uid,metadata.gid);await rename(temp,configPath);
 }
 async function activate(contents){await replaceConfig(contents);await run('nginx',['-t']);await run('systemctl',['reload','nginx']);}
+async function waitRoute(route){
+ console.log('Waiting for Nginx route: '+route);
+ await waitForNginxRoute(()=>runSync('curl',['--noproxy','*','--silent','--show-error','--max-time','3','--resolve','mt5-alfatrader.ru:443:127.0.0.1','--dump-header','-','--output','/dev/null','--write-out','\nstatus:%{http_code}\n','https://mt5-alfatrader.ru/api/health']),route);
+}
+
 async function get(path,port=4005,authorization=token){
  const response=await fetch('http://127.0.0.1:'+port+path,{headers:authorization?{Authorization:'Bearer '+authorization}:{},signal:AbortSignal.timeout(60000)});
  if(!response.ok)throw Error('HTTP '+response.status+' on '+port+path);return response.json();
@@ -99,7 +104,7 @@ try{
    state.before={positions:expectedPositions.length,account:expectedAccount,tables:baseline,secondPid:second.pid};
    await journal('preflight-ok');console.log('BACKUP='+directory);
   },
-  async maintenance(){await journal('maintenance');await activate(maintenanceConfig(original));},
+  async maintenance(){await journal('maintenance');await activate(maintenanceConfig(original));await waitRoute('maintenance');},
   async freezeAndBackup(){
    await run('node',['server/scripts/check-site-local-cutover.mjs',database]);
    stopped=true;await run('pm2',['stop','mt5-terminal-api']);
@@ -107,7 +112,7 @@ try{
    await dump('terminal','source-terminal.dump');await dump(database,'new-site.dump');
    await unchanged();await journal('databases-backed-up-source-stopped');
   },
-  async readOnly(){await activate(primarySiteConfig(original,{readOnly:true}));await journal('new-site-read-only');},
+  async readOnly(){await activate(primarySiteConfig(original,{readOnly:true}));await waitRoute('readonly');await journal('new-site-read-only');},
   async verify(){
    const health=JSON.parse(publicGet('/api/health'));if(!health.source?.siteLocal)throw Error('Primary domain returned wrong application');
    assertAccount(expectedAccount,JSON.parse(publicGet('/api/account',true)).account,'Primary HTTPS');
@@ -130,22 +135,22 @@ try{
   async release(markReleased){
    await unchanged();await replaceConfig(primarySiteConfig(original));await run('nginx',['-t']);
    await journal('releasing-public-writes');markReleased();
-   await run('systemctl',['reload','nginx']);
+   await run('systemctl',['reload','nginx']);await waitRoute('open');
   },
   async complete(){
    await journal('complete');
-   console.log('PRIMARY_SITE_SWITCHED вЂ” mt5-alfatrader.ru now uses the independent site ledger');
+   console.log('PRIMARY_SITE_SWITCHED РІР‚вЂќ mt5-alfatrader.ru now uses the independent site ledger');
    console.log('Positions='+expectedPositions.length+' Balance='+expectedAccount.balance);
    console.log('Old API stopped; second site unchanged; old broker account was not closed.');
    console.log('After public use, do not restore the old database without reconciling new operations.');
   },
   async rollback(){
-   console.error('Restoring previous primary service and Nginx configurationвЂ¦');
+   console.error('Restoring previous primary service and Nginx configurationРІР‚В¦');
    // Restore traffic only after the previous API is available again.
    if(stopped){await run('pm2',['restart','mt5-terminal-api']);
     let ready=false;for(let i=0;i<30;i++){try{const health=await get('/api/health',4000,null);if(health.status==='ok'){ready=true;break;}}catch{}await new Promise(r=>setTimeout(r,500));}if(!ready)throw Error('Previous API unavailable');}
-   await activate(original);await run('pm2',['save']);await journal('rolled-back');
-   console.log('PRIMARY_CUTOVER_ROLLED_BACK вЂ” old primary site restored');
+   await activate(original);await waitRoute('original');await run('pm2',['save']);await journal('rolled-back');
+   console.log('PRIMARY_CUTOVER_ROLLED_BACK РІР‚вЂќ old primary site restored');
   }
  });
 }catch(error){
