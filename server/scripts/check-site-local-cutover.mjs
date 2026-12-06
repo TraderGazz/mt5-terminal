@@ -23,6 +23,14 @@ async function get(path,port,token){
 try{
  inspectPrimaryConfig(await readFile('/etc/nginx/sites-enabled/terminal','utf8'));
  run('nginx',['-t']);
+ // Check both SNI names before stopping the source or changing public traffic.
+ // HTTP 503 is acceptable during the second preflight's maintenance stage;
+ // certificate verification remains mandatory (no --insecure).
+ for(const host of ['mt5-alfatrader.ru','www.mt5-alfatrader.ru']){
+  try{run('curl',['--noproxy','*','--silent','--show-error','--max-time','10','--resolve',host+':443:127.0.0.1','--output','/dev/null','https://'+host+'/api/health']);}
+  catch{throw Error('HTTPS certificate/connection check failed before cutover: '+host);}
+ }
+
  const processes=JSON.parse(run('pm2',['jlist']));
  for(const [name,script] of [['mt5-terminal-api','/var/www/terminal/server/index.js'],['mt5-site-local-review','/var/www/terminal/server/site-local-review.mjs']]){
   const rows=processes.filter(p=>p.name===name);
@@ -66,6 +74,6 @@ try{
  }
  for(const c of [source,target])await c.query('COMMIT');
  console.log(JSON.stringify({database,capturedAt:saved.captured_at,positions:newPositions.length,balance:newAccount.balance,tables:Object.fromEntries(Object.entries(sourceHash).map(([t,v])=>[t,v.rows])),feed},null,2));
- console.log('CUTOVER_PREFLIGHT_OK — nginx, domains, services and financial data were not changed');
+ console.log('CUTOVER_PREFLIGHT_OK вЂ” nginx, domains, services and financial data were not changed');
 }catch(error){console.error('CUTOVER_PREFLIGHT_STOPPED: '+error.message);process.exitCode=1;}
 finally{await Promise.allSettled([source.end(),target.end()]);}
