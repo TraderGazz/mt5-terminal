@@ -26,7 +26,7 @@ try{
 async function run(cmd,args,env=process.env){await new Promise((resolve,reject)=>{const child=spawn(cmd,args,{stdio:'inherit',env});child.once('error',reject);child.once('exit',code=>code===0?resolve():reject(Error(cmd+' failed '+code)));});}
 const root='/root/mt5-account-test/site-local-review';const client=root+'/preview-client',desktop=root+'/preview-desktop';
 await mkdir(client,{recursive:true,mode:0o700});await mkdir(desktop,{recursive:true,mode:0o700});
-await run('npm',['--workspace','client','run','build','--','--outDir',client,'--emptyOutDir'],{...process.env,VITE_DATA_SOURCE:'api',VITE_API_URL:'/api',VITE_WS_URL:'',VITE_SYMBOL:'EURUSDrfd',VITE_VIEWER_CAN_CLOSE:'false',VITE_DEPOSIT_LEDGER_ENABLED:'true'});
+await run('npm',['--workspace','client','run','build','--','--outDir',client,'--emptyOutDir'],{...process.env,VITE_DATA_SOURCE:'api',VITE_SITE_LOCAL_QUOTES:'true',VITE_API_URL:'/api',VITE_WS_URL:'',VITE_SYMBOL:'EURUSDrfd',VITE_VIEWER_CAN_CLOSE:'false',VITE_DEPOSIT_LEDGER_ENABLED:'true'});
 await run('npm',['--workspace','desktop','run','build','--','--outDir',desktop,'--emptyOutDir']);
 const env={...process.env,SITE_LOCAL_DATABASE:database,SITE_LOCAL_QUOTE_URL:baseUrl,SITE_LOCAL_CLIENT_DIR:client,SITE_LOCAL_DESKTOP_DIR:desktop};
 const exists=await new Promise(resolve=>{const p=spawn('pm2',['describe','mt5-site-local-review'],{stdio:'ignore'});p.once('error',()=>resolve(false));p.once('exit',code=>resolve(code===0));});

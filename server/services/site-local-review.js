@@ -36,5 +36,5 @@ export function createSiteLocalReview({pool,saved,positions,baseUrl,now=Date.now
   }
   return {closed};
  }
- return {readState,close,open,modify,evaluateStops,candles:feed.candles};
+ return {readState,close,open,modify,evaluateStops,candles:feed.candles,displayQuotes:feed.display};
 }

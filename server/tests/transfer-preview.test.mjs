@@ -43,3 +43,25 @@ test('preview normal HTTP entry points preserve snapshot and reject trading writ
     await rm(directory,{recursive:true,force:true});
   }
 });
+
+
+test('local quote list is display-only and does not change server-valued positions',async()=>{
+ const directory=await mkdtemp(join(tmpdir(),'mt5-quote-list-'));
+ await writeFile(join(directory,'index.html'),'<html><body>client</body></html>');
+ const account={login:'site',balance:75113149.95};
+ const position={id:123,symbol:'EURUSDrfd',type:'buy',profit:-12345.67,currentPrice:1.08};
+ const listed=['EURUSDrfd','USDRUBrfd','XAUUSDrfd','GBPUSDrfd'].map(symbol=>({symbol,bid:1.2,ask:1.3,time:'2026-12-04T20:54:58Z'}));
+ const authRequired=(req,res,next)=>next();
+ const app=await createTransferPreviewApp({saved:{captured_at:'2026-12-06T18:00:00Z',account_view:account},
+  positions:[],clientDir:directory,authRouter:express.Router(),authRequired,historyRouter:express.Router(),
+  readState:async()=>({account,positions:[position],source:{live:false,marketClosed:true}}),
+  localTrading:{displayQuotes:async()=>listed}});
+ const server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s));});
+ const base='http://127.0.0.1:'+server.address().port;
+ try{
+  assert.deepEqual((await (await fetch(base+'/api/quote-list')).json()).quotes,listed);
+  assert.deepEqual((await (await fetch(base+'/api/quotes')).json()).quotes,[]);
+  assert.deepEqual((await (await fetch(base+'/api/positions')).json()).positions,[position]);
+  assert.deepEqual((await (await fetch(base+'/api/account')).json()).account,account);
+ }finally{await new Promise(resolve=>server.close(resolve));await rm(directory,{recursive:true,force:true});}
+});

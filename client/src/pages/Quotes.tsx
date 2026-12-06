@@ -6,8 +6,8 @@ import NavBar from '@/components/NavBar';
 import ActionSheet from '@/components/ActionSheet';
 import Toast from '@/components/Toast';
 import QuoteRow, { QuoteFlashStyles } from '@/components/quotes/QuoteRow';
-import { useQuotes } from '@/data/useQuotes';
-import { ensureSymbols, refreshQuotes } from '@/data/quotes';
+import { useQuoteList } from '@/data/useQuoteList';
+import { ensureSymbols } from '@/data/quotes';
 import { EXTRA_SYMBOLS, SYMBOLS, getSymbolMeta } from '@/mocks/symbols';
 import { useAccount } from '@/data/account';
 import { formatTime } from '@/lib/format';
@@ -28,7 +28,7 @@ const HEADER_BTN =
 export default function QuotesPage() {
   const account = useAccount();
   const navigate = useNavigate();
-  const quotes = useQuotes();
+  const {quotes, refreshQuotes} = useQuoteList();
   const quoteMap = useMemo(() => new Map(quotes.map((q) => [q.symbol, q])), [quotes]);
 
   const [order, setOrder] = useState<string[]>(DEFAULT_ORDER);

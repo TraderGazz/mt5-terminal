@@ -9,7 +9,7 @@ test('quote-only transport cannot read broker accounts, positions or deals',asyn
   return {ok:true,json:async()=>({symbol:url.searchParams.get('symbol'),time:'2026.11.09T18:00:00Z',bid:80,ask:80.1})};
  }});
  const quotes=await feed.read();assert.deepEqual(Object.keys(quotes),['EURUSDrfd','USDRUBrfd']);
- assert.deepEqual(Object.keys(feed),['candles','read']);assert.equal(requests.length,2);
+ assert.deepEqual(Object.keys(feed),['candles','display','read']);assert.equal(requests.length,2);
  assert.ok(requests.every(r=>r.path==='/v1/quote'&&r.method==='GET'));
 });
 test('reject invalid targets, symbol substitution, stale quotes and inverted spread',async()=>{
@@ -34,4 +34,19 @@ test('charts read only historical prices with literal date colons',async()=>{
   return {ok:true,json:async()=>({data:[{time:'2026.11.09T18:00:00',open:1.1,high:1.2,low:1,close:1.15}]})};
  }});
  const chart=await feed.candles({timeframe:'M1'});assert.equal(chart.bars.length,1);assert.equal(requests.length,1);
+});
+
+
+test('watch-list includes four symbols on weekends without enabling execution',async()=>{
+ const paths=[];
+ const feed=createSiteQuoteFeed({baseUrl:'http://127.0.0.1:8890/v1',symbols:['EURUSDrfd'],
+  now:()=>Date.parse('2026-12-06T18:00:00Z'),fetchImpl:async url=>{
+   paths.push(url.pathname);
+   return {ok:true,json:async()=>({symbol:url.searchParams.get('symbol'),time:'2026.12.04T23:54:58Z',bid:1.08,ask:1.09})};
+  }});
+ const quotes=await feed.display();
+ assert.deepEqual(quotes.map(q=>q.symbol),['EURUSDrfd','USDRUBrfd','XAUUSDrfd','GBPUSDrfd']);
+ assert.ok(quotes.every(q=>q.bid===1.08&&q.ask===1.09));
+ assert.ok(paths.every(p=>p==='/v1/quote'));
+ await assert.rejects(feed.read(),/Market is closed/);
 });

@@ -91,6 +91,12 @@ export async function createTransferPreviewApp({ saved, positions, clientDir, au
   // New captures include the same frozen quote snapshot used by the source UI.
   // Older archives keep their individual position prices when quotes are absent.
   app.get('/api/quotes',(req,res)=>res.json({quotes:readState ? [] : saved.payload?.siteQuotes || [],source}));
+  if(localTrading?.displayQuotes){
+    app.get('/api/quote-list',async(req,res,next)=>{
+      try{res.json({quotes:await localTrading.displayQuotes(),source:{mode:'site-local',displayOnly:true}});}
+      catch(error){next(error);}
+    });
+  }
   if(desktopDir&&quoteCheck?.candles){
     app.get('/api/candles',authRequired,async(req,res,next)=>{
       try{

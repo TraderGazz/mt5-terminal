@@ -5,13 +5,34 @@ import {transferQuoteStatus} from './transfer-quote-policy.js';
 
 // Deliberately exposes ONLY GET /quote, never account balances, orders, deals,
 // broker deposits or any trading command. Private upstream is fixed at startup.
-export function createSiteQuoteFeed({baseUrl,symbols,conversionSymbols=[],fetchImpl=fetch,now=Date.now}){
+export function createSiteQuoteFeed({baseUrl,symbols,conversionSymbols=[],displaySymbols=['EURUSDrfd','USDRUBrfd','XAUUSDrfd','GBPUSDrfd'],fetchImpl=fetch,now=Date.now}){
  const base=new URL(baseUrl);
  if(base.protocol!=='http:'||base.port!=='8890'||base.username||base.password||base.search||base.hash||!/^\/(v1\/?)?$/.test(base.pathname)||! /^(127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)$/.test(base.hostname))throw Error('Private quote bridge required');
  const allowed=[...new Set([...symbols,...conversionSymbols])];
  if(!allowed.length||allowed.some(s=>!/^\w{1,30}$/.test(s)))throw Error('Invalid quote symbols');
  base.pathname='/v1/';let queue=Promise.resolve();
  const conversions=new Set(conversionSymbols);
+ const listed=[...new Set(displaySymbols)];
+ if(!listed.length||listed.some(s=>!/^\w{1,30}$/.test(s)))throw Error('Invalid display symbols');
+ // Display quotes have their own route and are never input to ledger valuation.
+ async function display(){
+  const task=queue.then(async()=>{
+   const quotes=[];
+   for(const symbol of listed){
+    const url=new URL('quote',base);url.searchParams.set('symbol',symbol);
+    try{
+     const response=await fetchImpl(url,{method:'GET',signal:AbortSignal.timeout(10000),redirect:'error'});
+     if(!response.ok)continue;
+     const raw=await response.json();
+     if(raw.symbol!==symbol||!Number.isFinite(Date.parse(toIso(raw.time))))continue;
+     const quote=normalizeQuote(raw);
+     if(Number.isFinite(quote.bid)&&Number.isFinite(quote.ask)&&quote.bid>0&&quote.ask>=quote.bid)quotes.push(quote);
+    }catch{}
+   }
+   if(!quotes.length)throw Object.assign(Error('Display quotes unavailable'),{status:503});
+   return quotes;
+  });queue=task.catch(()=>{});return task;
+ }
  const chartSymbols=new Set([...allowed,'GBPUSDrfd','USDCHFrfd','USDJPYrfd','AUDUSDrfd','NZDUSDrfd','USDCNHrfd']);
  async function candles({symbol=symbols[0],timeframe='M5',count=360,to}={}){
   const minutes={M1:1,M5:5,M15:15,M30:30,H1:60,H4:240,D1:1440,W1:10080,MN1:44640};
@@ -38,7 +59,7 @@ export function createSiteQuoteFeed({baseUrl,symbols,conversionSymbols=[],fetchI
    return {symbol,timeframe,bars:bars.sort((a,b)=>a.time-b.time).slice(-count)};
   });queue=task.catch(()=>{});return task;
  }
- return Object.freeze({candles,async read({allowWeekendSnapshot=false}={}){
+ return Object.freeze({candles,display,async read({allowWeekendSnapshot=false}={}){
   const work=queue.then(async()=>{
    const day=new Date(now()+10800000).getUTCDay();
    if(!allowWeekendSnapshot&&(day===0||day===6))throw Object.assign(Error('Market is closed'),{status:503});
