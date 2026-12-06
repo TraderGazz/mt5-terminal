@@ -42,3 +42,27 @@ test('database fingerprint uses only fixed table names and read-only statements'
  assert.ok(statements.every(s=>s.startsWith('SELECT ')));
  assert.deepEqual(a,await databaseFingerprint(client));
 });
+
+import {runPrimaryCutover} from '../services/site-local-cutover-flow.js';
+test('cutover order keeps writes blocked through verification and restores failures before release',async()=>{
+ const order=[];const steps={};
+ for(const name of ['preflight','maintenance','freezeAndBackup','readOnly','verify','saveStartup','complete','rollback'])steps[name]=async()=>{order.push(name);};
+ steps.release=async mark=>{order.push('release');mark();};
+ await runPrimaryCutover(steps);assert.deepEqual(order,['preflight','maintenance','freezeAndBackup','readOnly','verify','saveStartup','release','complete']);
+ for(const failing of ['preflight','maintenance','freezeAndBackup','readOnly','verify','saveStartup']){
+  order.length=0;const bad={...steps,[failing]:async()=>{order.push(failing);throw Error('test failure');}};
+  await assert.rejects(runPrimaryCutover(bad));
+  assert.equal(order.includes('release'),false);
+  assert.equal(order.includes('rollback'),failing!=='preflight');
+ }
+});
+test('ambiguous release and post-release failures never restore a stale financial book',async()=>{
+ const steps=Object.fromEntries(['preflight','maintenance','freezeAndBackup','readOnly','verify','saveStartup','complete'].map(n=>[n,async()=>{}]));
+ let rollback=false;steps.rollback=async()=>{rollback=true;};
+ steps.release=async mark=>{mark();throw Error('reload outcome unknown');};
+ await assert.rejects(runPrimaryCutover(steps),e=>e.publicWritesMayBeEnabled===true);
+ assert.equal(rollback,false);
+ steps.release=async mark=>mark();steps.complete=async()=>{throw Error('journal failure');};
+ await assert.rejects(runPrimaryCutover(steps),e=>e.publicWritesMayBeEnabled===true);
+ assert.equal(rollback,false);
+});
