@@ -1,3 +1,4 @@
+import {createSiteLocalBranding} from './services/site-local-branding.js';
 import {readFile,stat} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {isIP} from 'node:net';
@@ -36,8 +37,10 @@ if(process.env.SITE_LOCAL_QUOTE_CONTAINER==='mt5-account-test-display'){
  if(!isIP(ip))throw Error('Quote container has no valid IP yet');
  quoteUrl='http://'+ip+':8890/v1';
 }
-const localTrading=createSiteLocalReview({pool,saved,positions,baseUrl:quoteUrl,displayLogin:String(saved.target_login)});
+const ledger=createSiteLocalReview({pool,saved,positions,baseUrl:quoteUrl,displayLogin:String(saved.target_login)});
 const {query}=await import('./db.js');
+const branding=createSiteLocalBranding({query,saved,displayLogin:String(saved.target_login)});
+const localTrading={...ledger,readBranding:branding.read,writeBranding:branding.write,readState:async()=>{const state=await ledger.readState();return {...state,account:branding.apply(state.account,await branding.read())};}};
 const {default:legacyAdmin}=await import('./routes/admin.js');
 const {default:tradesRouter}=await import('./routes/trades.js');
 const {default:mailRouter}=await import('./routes/mail.js');

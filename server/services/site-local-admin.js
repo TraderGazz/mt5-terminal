@@ -6,7 +6,7 @@ export function siteAdminWriteAllowed(method,path){
  if(['PATCH','DELETE'].includes(method)&&/^\/trades\/\d+$/.test(path))return true;
  if(method==='DELETE'&&path==='/trading/positions')return true;
  if(method==='POST')return /^\/admin\/(users|sessions\/(?:\d+\/revoke|revoke-all)|mail)$/.test(path);
- if(method==='PATCH')return /^\/admin\/(users\/\d+|app-settings|balance)$/.test(path)||/^\/trading\/position\/\d+$/.test(path);
+ if(method==='PATCH')return /^\/admin\/(users\/\d+|app-settings|balance|branding)$/.test(path)||/^\/trading\/position\/\d+$/.test(path);
  if(method==='DELETE')return /^\/admin\/(users\/\d+|mail\/\d+|balance)$/.test(path)||/^\/trading\/position\/\d+$/.test(path);
  return false;
 }
@@ -29,7 +29,12 @@ export function createSiteLocalAdmin({database,saved,readState,query,authRequire
   router.delete('/trading/positions',wrap(async(req,res)=>res.json(await localTrading.resetPositions(req.user.sub))));
   router.delete('/trading/position/:ticket',wrap(async(req,res)=>res.json(await localTrading.editPosition(Number(req.params.ticket),{},req.user.sub,true))));
  }
+ router.patch('/admin/branding',wrap(async(req,res)=>{
+  if(!localTrading?.writeBranding)return res.status(409).json({error:'Branding editing unavailable'});
+  res.json({branding:await localTrading.writeBranding(req.body)});
+ }));
  router.get('/admin/branding',wrap(async(req,res)=>{
+  if(localTrading?.readBranding)return res.json({branding:await localTrading.readBranding()});
   const {rows}=await query('SELECT display_login,holder,company,server,access_server,email,phone FROM accounts WHERE account_number=$1',[String(saved.source_login)]);
   const branding=rows[0]||{display_login:saved.account_view.login,holder:saved.account_view.holder,company:saved.account_view.company,server:saved.account_view.server,access_server:saved.account_view.accessServer,email:'',phone:''};
   res.json({branding:localTrading?.displayLogin?{...branding,display_login:localTrading.displayLogin}:branding});

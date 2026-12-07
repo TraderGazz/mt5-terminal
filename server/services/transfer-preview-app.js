@@ -57,9 +57,12 @@ export async function createTransferPreviewApp({ saved, positions, clientDir, au
   });
   app.use('/api/auth',authRouter);
   if(siteAdminRouter)app.use('/api',siteAdminRouter);
-  app.get('/api/account/public-branding',(req,res)=>res.json({
-    company:account.company,server:account.server,accessServer:account.accessServer,accountNumber:account.login,
-  }));
+  app.get('/api/account/public-branding',async(req,res,next)=>{
+    try{
+      const b=localTrading?.readBranding?await localTrading.readBranding():null;
+      res.json(b?{company:b.company||account.company,server:b.server||account.server,accessServer:b.access_server||account.accessServer,accountNumber:b.display_login||account.login}:{company:account.company,server:account.server,accessServer:account.accessServer,accountNumber:account.login});
+    }catch(error){next(error);}
+  });
   app.get('/api/transfer/quote-check',authRequired,async(req,res,next)=>{
     if (req.user?.role !== 'admin') return res.status(403).json({error:'Только для администратора'});
     if (!quoteCheck) return res.status(503).json({error:'Тестовый мост ещё не настроен'});
