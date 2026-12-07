@@ -291,13 +291,14 @@ router.get('/app-settings', wrap(async (req, res) => {
 }));
 
 router.patch('/app-settings', wrap(async (req, res) => {
-  const { history_visible_to_viewer: historyVisibleToViewer, trade_maintenance_mode: tradeMaintenanceMode, mobile_history_edit_visible: mobileHistoryEditVisible } = req.body || {};
-  if (historyVisibleToViewer === undefined && tradeMaintenanceMode === undefined && mobileHistoryEditVisible === undefined) {
+  const { history_visible_to_viewer: historyVisibleToViewer, trade_maintenance_mode: tradeMaintenanceMode, history_maintenance_mode: historyMaintenanceMode, mobile_history_edit_visible: mobileHistoryEditVisible } = req.body || {};
+  if (historyVisibleToViewer === undefined && tradeMaintenanceMode === undefined && historyMaintenanceMode === undefined && mobileHistoryEditVisible === undefined) {
     return res.status(400).json({ error: 'Nothing to update' });
   }
   if (mobileHistoryEditVisible !== undefined && typeof mobileHistoryEditVisible !== 'boolean') {
     return res.status(400).json({ error: 'mobile_history_edit_visible must be a boolean' });
   }
+  if (historyMaintenanceMode !== undefined && typeof historyMaintenanceMode !== 'boolean') return res.status(400).json({error:'history_maintenance_mode must be a boolean'});
   await query('INSERT INTO app_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING');
   const updates = [];
   const params = [];
@@ -308,6 +309,10 @@ router.patch('/app-settings', wrap(async (req, res) => {
   if (tradeMaintenanceMode !== undefined) {
     params.push(Boolean(tradeMaintenanceMode));
     updates.push(`trade_maintenance_mode = $${params.length}`);
+  }
+  if (historyMaintenanceMode !== undefined) {
+    params.push(historyMaintenanceMode);
+    updates.push(`history_maintenance_mode = $${params.length}`);
   }
   if (mobileHistoryEditVisible !== undefined) {
     params.push(mobileHistoryEditVisible);

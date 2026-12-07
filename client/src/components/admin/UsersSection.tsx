@@ -144,6 +144,8 @@ function RealUsersSection({ showToast }: { showToast: (msg: string) => void }) {
   // чтобы сайт не показывал непонятные/битые цифры, пока чинится.
   const [maintenanceMode, setMaintenanceMode] = useState<boolean | null>(null);
   const [maintenanceSaving, setMaintenanceSaving] = useState(false);
+  const [historyMaintenance, setHistoryMaintenance] = useState<boolean | null>(null);
+  const [historyMaintenanceSaving, setHistoryMaintenanceSaving] = useState(false);
   const [pencilVisible, setPencilVisible] = useState<boolean | null>(null);
   const [pencilSaving, setPencilSaving] = useState(false);
 
@@ -153,11 +155,13 @@ function RealUsersSection({ showToast }: { showToast: (msg: string) => void }) {
       .then((s) => {
         setHistoryVisible(s?.history_visible_to_viewer ?? true);
         setMaintenanceMode(s?.trade_maintenance_mode ?? false);
+        setHistoryMaintenance(s?.history_maintenance_mode ?? false);
         setPencilVisible(s?.mobile_history_edit_visible ?? true);
       })
       .catch(() => {
         setHistoryVisible(true);
         setMaintenanceMode(false);
+        setHistoryMaintenance(false);
       });
   }, []);
 
@@ -200,6 +204,16 @@ function RealUsersSection({ showToast }: { showToast: (msg: string) => void }) {
       })
       .catch((err: Error) => showToast(err.message || 'Не удалось сохранить'))
       .finally(() => setMaintenanceSaving(false));
+  };
+
+  const toggleHistoryMaintenance = () => {
+    if (historyMaintenance == null || historyMaintenanceSaving) return;
+    const next = !historyMaintenance;
+    setHistoryMaintenanceSaving(true);
+    adminApi.updateAppSettings({ history_maintenance_mode: next })
+      .then(s => { setHistoryMaintenance(s.history_maintenance_mode); showToast(next ? 'История скрыта заглушкой «Нет соединения»' : 'История показывает обычные данные'); })
+      .catch((err: Error) => showToast(err.message || 'Не удалось сохранить'))
+      .finally(() => setHistoryMaintenanceSaving(false));
   };
 
   const [name, setName] = useState('');
@@ -314,6 +328,14 @@ function RealUsersSection({ showToast }: { showToast: (msg: string) => void }) {
           onChange={toggleMaintenanceMode}
           label="Заглушка на Торговле"
         />
+      </AdminCard>
+
+      <AdminCard className="flex items-center justify-between gap-3 p-4">
+        <div>
+          <p className="text-[14px] font-medium text-black">Заглушка на Истории</p>
+          <p className="text-[12px] text-text-secondary">Показывать «Нет соединения с сервером» в мобильной истории. Данные сохраняются.</p>
+        </div>
+        <IosToggle checked={historyMaintenance ?? false} disabled={historyMaintenance == null || historyMaintenanceSaving} onChange={toggleHistoryMaintenance} label="Заглушка на Истории" />
       </AdminCard>
 
       <AdminCard className="flex items-center justify-between gap-3 p-4">

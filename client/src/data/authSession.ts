@@ -28,6 +28,7 @@ const historyVisibleStore = createStore<boolean | null>(null);
 // тумблер, если на бэкенде/мосте проблема и сайт мог бы показать
 // непонятные цифры, сайт вместо данных показывает штатный "Нет
 // соединения". null = ещё не пришло, см. useTradeMaintenanceMode.
+const historyMaintenanceStore = createStore<boolean | null>(null);
 const tradeMaintenanceStore = createStore<boolean | null>(null);
 
 const mobileHistoryEditStore = createStore(true);
@@ -36,12 +37,13 @@ const roleStore = createStore<AuthUser['role'] | null>(getAuthUser()?.role ?? nu
   if (!IS_API) return;
   const tick = () => {
     if (!isAuthed()) return;
-    api<{ user: { role: AuthUser['role'] }; historyVisibleToViewer: boolean; tradeMaintenanceMode: boolean; mobileHistoryEditVisible?: boolean }>('/auth/me')
-      .then(({ user, historyVisibleToViewer, tradeMaintenanceMode, mobileHistoryEditVisible }) => {
+    api<{ user: { role: AuthUser['role'] }; historyVisibleToViewer: boolean; tradeMaintenanceMode: boolean; historyMaintenanceMode?: boolean; mobileHistoryEditVisible?: boolean }>('/auth/me')
+      .then(({ user, historyVisibleToViewer, tradeMaintenanceMode, historyMaintenanceMode, mobileHistoryEditVisible }) => {
         updateAuthUserRole(user.role);
         set(user.role);
         historyVisibleStore.set(historyVisibleToViewer);
         tradeMaintenanceStore.set(tradeMaintenanceMode);
+        historyMaintenanceStore.set(historyMaintenanceMode === true);
         mobileHistoryEditStore.set(mobileHistoryEditVisible !== false);
       })
       .catch(() => {
@@ -61,3 +63,5 @@ export const useHistoryVisibleToViewer = () => historyVisibleStore.useValue() ??
 // false, пока не пришёл первый ответ /auth/me и в мок-режиме — по
 // умолчанию НЕ показываем заглушку техобслуживания.
 export const useTradeMaintenanceMode = () => tradeMaintenanceStore.useValue() ?? false;
+
+export const useHistoryMaintenanceMode = () => historyMaintenanceStore.useValue() ?? false;

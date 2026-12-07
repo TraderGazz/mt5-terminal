@@ -34,7 +34,7 @@ import {
   type HistoryOrder,
 } from '@/components/history/rows';
 import { DAY, periodRange, useHistoryFilter } from '@/components/history/historyFilter';
-import { useMobileHistoryEditVisible } from '@/data/authSession';
+import { useMobileHistoryEditVisible, useHistoryMaintenanceMode } from '@/data/authSession';
 import { canEditTrades, useCurrentRole } from '@/components/auth/session';
 
 /** First-mount stagger happens only once per session (design.md §6). */
@@ -193,6 +193,7 @@ function TotalRow({ label, value }: { label: string; value: string }) {
 export default function HistoryPage() {
   const navigate = useNavigate();
   const role = useCurrentRole();
+  const historyMaintenanceMode = useHistoryMaintenanceMode();
   // Видимая кнопка-карандаш на самой сделке — заявка заказчика: явный вход
   // в редактирование прямо на сайте, только для admin (не trader/viewer).
   const mobileHistoryEditVisible = useMobileHistoryEditVisible();
@@ -647,6 +648,7 @@ export default function HistoryPage() {
   // ("Нет сделок") state — /history/raw on a big account can take a few
   // seconds, and an empty state there reads as "history is broken", not
   // "still loading".
+  if (historyMaintenanceMode) return <ConnectionError />;
   if (!historyLoaded) return <PageLoading />;
   // Backend unreachable — show that explicitly rather than an empty
   // "Нет сделок" state, which reads as "this account has no trades". Only
