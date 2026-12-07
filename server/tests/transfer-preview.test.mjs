@@ -12,6 +12,7 @@ test('preview normal HTTP entry points preserve snapshot and reject trading writ
   const saved={captured_at:'2026-11-03T21:01:57Z',account_view:{login:'branded',balance:70245308.7,equity:52604986.17,company:'Test'}};
   const view={id:123,symbol:'EURUSDrfd',type:'buy',volume:1,profit:2.675,swap:-10,commission:0};
   const authRouter=express.Router();
+  authRouter.get('/ip',(req,res)=>res.json({ip:req.ip}));
   authRouter.post('/login',(req,res)=>res.json({token:'test'}));
   const authRequired=(req,res,next)=>req.headers.authorization==='Bearer test'?next():res.sendStatus(401);
   const historyRouter=express.Router();
@@ -21,6 +22,7 @@ test('preview normal HTTP entry points preserve snapshot and reject trading writ
   const base='http://127.0.0.1:'+server.address().port;
   const headers={Authorization:'Bearer test'};
   try {
+    assert.equal((await (await fetch(base+'/api/auth/ip',{headers:{'X-Forwarded-For':'198.51.100.27'}})).json()).ip,'198.51.100.27');
     assert.equal((await fetch(base+'/api/account')).status,401);
     assert.deepEqual((await (await fetch(base+'/api/account',{headers})).json()).account,saved.account_view);
     assert.equal((await (await fetch(base+'/api/positions',{headers})).json()).positions[0].profit,2.68);

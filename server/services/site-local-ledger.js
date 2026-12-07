@@ -1,3 +1,4 @@
+import {nextCompactSiteTicket} from './site-local-tickets.js';
 import {applyPositionOverride,buildPositionOverride} from './position-view.js';
 import {addMoney,roundMoney} from './money.js';
 import {createSourceCompatibleValuation} from './transfer-source-valuation.js';
@@ -154,8 +155,7 @@ export async function openSiteLocalPosition(client,snapshotId,body,quotes,actor,
  const margin=roundMoney(units*price*fx.ask/leverage);
  const state=project(book,quotes,now);
  if(margin>state.account.freeMargin)throw Error('Insufficient free margin');
- const {rows:[seq]}=await client.query("SELECT nextval('site_local_ticket_seq') AS ticket");
- const ticket=Number(seq.ticket);
+ const ticket=await nextCompactSiteTicket(client);
  if(!Number.isSafeInteger(ticket))throw Error('Ticket outside safe range');
  const direction=body.type==='buy'?1:-1;
  const profit=roundMoney(direction*(current-price)*units*fx.ask);

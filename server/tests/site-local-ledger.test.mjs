@@ -1,3 +1,4 @@
+import {ticketRepairFinancialDigest,repairLongSiteTickets} from '../services/site-local-tickets.js';
 import {editTrade} from '../services/closed-trade-edits.js';
 import {createSiteLocalAdmin} from '../services/site-local-admin.js';
 import test from 'node:test';
@@ -170,6 +171,32 @@ test('site-only PostgreSQL book: multiple concurrent closes, rollback, restart a
    assert.equal((await local.readState()).positions.length,0);
    assert.ok(requests.length>0);assert.ok(requests.every(path=>path==='/v1/quote'));
   }finally{await new Promise(resolve=>server.close(resolve));await rm(directory,{recursive:true,force:true});}
+
+
+  // Reproduce the earlier long-ticket format for one open and one closed local position.
+  const extra=await tx(c=>openSiteLocalPosition(c,id,{...body,clientRequestId:'repair-open-001'},quotes,'admin',{now}));
+  assert.ok(extra.order>=2000000000&&extra.order<=9999999999);
+  const {rows:[closedPosition]}=await pool.query("SELECT original_ticket FROM transferred_positions WHERE snapshot_id=$1 AND model->>'siteLocalNew'='true' AND status='closed' ORDER BY id DESC LIMIT 1",[id]);
+  const originals=[extra.order,Number(closedPosition.original_ticket)];
+  await tx(async c=>{
+   for(let i=0;i<originals.length;i++){
+    const old=originals[i],long=3000000000000000+i;
+    const {rows:[p]}=await c.query('SELECT id,model FROM transferred_positions WHERE snapshot_id=$1 AND original_ticket=$2',[id,old]);
+    p.model.originalTicket=long;p.model.raw.id=long;p.model.view.id=long;
+    await c.query('UPDATE transferred_positions SET original_ticket=$1,model=$2 WHERE id=$3',[long,p.model,p.id]);
+    for(const table of ['trades','deal_legs'])for(const column of ['ticket','position_id','order_ticket'])await c.query(`UPDATE ${table} SET ${column}=$1 WHERE ${column}=$2`,[long,old]);
+    await c.query('UPDATE site_local_open_requests SET ticket=$1 WHERE snapshot_id=$2 AND ticket=$3',[long,id,old]);
+   }
+  });
+  const accountBefore=(await tx(c=>readSiteLocalLedger(c,id,quotes,{now}))).account;
+  const mapping=await tx(async c=>{const before=await ticketRepairFinancialDigest(c);const map=await repairLongSiteTickets(c,id);assert.equal(await ticketRepairFinancialDigest(c),before);return map;});
+  assert.equal(mapping.length,2);assert.ok(mapping.every(m=>m.ticket>=2000000000&&m.ticket<=9999999999));
+  assert.deepEqual((await tx(c=>readSiteLocalLedger(c,id,quotes,{now}))).account,accountBefore);
+  assert.equal((await tx(c=>repairLongSiteTickets(c,id))).length,0);
+  const reopened=await tx(c=>openSiteLocalPosition(c,id,{...body,clientRequestId:'repair-open-001'},quotes,'admin',{now}));
+  assert.equal(reopened.repeated,true);assert.ok(mapping.some(m=>m.ticket===reopened.order));
+  await tx(c=>closeSiteLocalPosition(c,id,reopened.order,quotes,'admin',{now}));
+  assert.equal((await tx(c=>closeSiteLocalPosition(c,id,reopened.order,quotes,'admin',{now}))).repeated,true);
 
  }finally{
   await pool.end();await admin.query('DROP DATABASE '+database);await admin.end();
