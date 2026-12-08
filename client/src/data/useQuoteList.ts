@@ -1,5 +1,6 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {api} from '@/api/http';
+import {timeoutSignal} from '@/lib/timeoutSignal';
 import type {ApiQuote} from '@/api/rest';
 import {useQuotes} from './useQuotes';
 import {refreshQuotes as refreshTradingQuotes, type Quote} from './quotes';
@@ -15,7 +16,7 @@ export function useQuoteList() {
     if(busy.current)return 0;
     busy.current=true;
     try{
-      const result=await api<{quotes:ApiQuote[]}>('/quote-list',{auth:false,signal:AbortSignal.timeout(15000)});
+      const result=await api<{quotes:ApiQuote[]}>('/quote-list',{auth:false,signal:timeoutSignal(15000)});
       if(!active.current)return 0;
       const next=result.quotes.filter(q=>q.bid>0&&q.ask>=q.bid&&Number.isFinite(Date.parse(q.time))).map(q=>{
         const last=previous.current.find(p=>p.symbol===q.symbol);

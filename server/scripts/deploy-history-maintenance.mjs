@@ -1,3 +1,4 @@
+import {retainMobileAssets} from '../services/retain-mobile-assets.js';
 import dotenv from 'dotenv';
 import pg from 'pg';
 import {readFile,mkdir,open,stat,realpath} from 'node:fs/promises';
@@ -16,6 +17,7 @@ await mkdir(directory,{mode:0o700});await mkdir(clientDir,{recursive:true,mode:0
 async function run(command,args,{stdout='inherit',env=process.env}={}){await new Promise((resolve,reject)=>{const p=spawn(command,args,{env,stdio:['ignore',stdout,'inherit']});p.once('error',reject);p.once('exit',code=>code===0?resolve():reject(Error(command+' failed '+code)));});}
 // Build next to the active release; never empty the files currently served to users.
 await run('npm',['--workspace','client','run','build','--','--outDir',clientDir,'--emptyOutDir'],{env:{...process.env,VITE_DATA_SOURCE:'api',VITE_SITE_LOCAL_QUOTES:'true',VITE_API_URL:'/api',VITE_WS_URL:'',VITE_SYMBOL:'EURUSDrfd',VITE_VIEWER_CAN_CLOSE:'false',VITE_DEPOSIT_LEDGER_ENABLED:'true'}});
+await retainMobileAssets(info.pm2_env.SITE_LOCAL_CLIENT_DIR,clientDir);
 const db=new pg.Client({connectionString:url.href});
 try{
  await db.connect();

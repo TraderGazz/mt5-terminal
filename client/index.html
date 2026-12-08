@@ -16,7 +16,65 @@
     <title>MetaTrader</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div style="font:16px -apple-system,BlinkMacSystemFont,sans-serif;text-align:center;padding:35vh 24px;color:#666">Загрузка приложения…</div></div>
+    <script>
+      // Classic inline script still runs when a stale/unsupported module cannot start.
+      (function () {
+        var root = document.getElementById('root');
+        var ready = false, failed = false, reloaded = false;
+        var hadController = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
+        function reload() {
+          var url = new URL(window.location.href);
+          url.searchParams.set('_app_reload', String(Date.now()));
+          window.location.replace(url.href);
+        }
+        function recover() {
+          try {
+          var jobs = [];
+          if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+            jobs.push(navigator.serviceWorker.getRegistrations().then(function (regs) {
+              return Promise.all(regs.filter(function (reg) {
+                return reg.scope.indexOf(window.location.origin + '/mobile/') === 0;
+              }).map(function (reg) { return reg.unregister(); }));
+            }));
+          }
+          if (window.caches) jobs.push(caches.keys().then(function (keys) {
+            return Promise.all(keys.filter(function (key) {
+              return key.indexOf('terminal-shell-') === 0;
+            }).map(function (key) { return caches.delete(key); }));
+          }));
+          Promise.all(jobs).then(reload, reload);
+          } catch (error) { reload(); }
+        }
+        function failure(reason) {
+          setTimeout(function () {
+            if (failed || (ready && root.hasChildNodes())) return;
+            failed = true;
+            root.innerHTML = '<div style="font:16px -apple-system,BlinkMacSystemFont,sans-serif;text-align:center;padding:25vh 24px;color:#333"><h2 style="font-size:20px">Не удалось загрузить приложение</h2><p>Обновите файлы приложения и попробуйте снова.</p><button id="terminal-recover" style="padding:12px 20px;border:0;border-radius:10px;background:#007aff;color:white;font-size:16px">Обновить приложение</button><p id="terminal-boot-detail" style="font-size:12px;color:#888;word-break:break-word"></p></div>';
+            document.getElementById('terminal-recover').onclick = recover;
+            document.getElementById('terminal-boot-detail').textContent = String(reason || '').slice(0, 180);
+          }, 0);
+        }
+        var timeout = setTimeout(function () { if (!ready) failure('Загрузка заняла больше 30 секунд'); }, 30000);
+        window.addEventListener('terminal:ready', function () { ready = true; clearTimeout(timeout); });
+        window.addEventListener('error', function (event) {
+          if (event.target && event.target.tagName === 'SCRIPT') failure('Ошибка загрузки JavaScript');
+          else if (event.message) failure(event.message);
+        }, true);
+        window.addEventListener('unhandledrejection', function (event) {
+          if (!ready) failure(event.reason && event.reason.message || 'Ошибка запуска');
+        });
+        if (navigator.serviceWorker && '%MODE%' === 'production') {
+          navigator.serviceWorker.addEventListener('controllerchange', function () {
+            if (!hadController || reloaded) return;
+            reloaded = true; window.location.reload();
+          });
+          navigator.serviceWorker.register('/mobile/sw.js', { updateViaCache: 'none' }).then(function (reg) {
+            reg.update().catch(function () {});
+          }).catch(function () {});
+        }
+      }());
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

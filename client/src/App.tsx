@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router';
 import Layout from '@/components/Layout';
 import PageLoading from '@/components/PageLoading';
@@ -45,6 +45,7 @@ function RequireAuth() {
 }
 
 export default function App() {
+  useEffect(() => { window.dispatchEvent(new Event('terminal:ready')); }, []);
   return (
     <BrowserRouter basename="/mobile">
       <Routes>
