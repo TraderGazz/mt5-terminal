@@ -4,36 +4,30 @@ import Layout from '@/components/Layout';
 import PageLoading from '@/components/PageLoading';
 import { IS_API } from '@/config';
 import { isAuthed } from '@/api/auth';
-import QuotesPage from '@/pages/Quotes';
-import ChartPage from '@/pages/Chart';
-import TradePage from '@/pages/Trade';
-import TradeDetailPage from '@/pages/TradeDetail';
-import TradeEditPage from '@/pages/TradeEdit';
-import HistoryPage from '@/pages/History';
-import HistoryPeriodPage from '@/pages/HistoryPeriod';
-import SettingsPage from '@/pages/Settings';
-import SettingsNewsPage from '@/pages/SettingsNews';
-import SettingsTradaysPage from '@/pages/SettingsTradays';
-import SettingsJournalPage from '@/pages/SettingsJournal';
-import SettingsMailPage from '@/pages/SettingsMail';
-import SettingsChatPage from '@/pages/SettingsChat';
-import SettingsCommunityPage from '@/pages/SettingsCommunity';
-import SettingsMql5Page from '@/pages/SettingsMql5';
-import SettingsOtpPage from '@/pages/SettingsOtp';
-import SettingsNewAccountPage from '@/pages/SettingsNewAccount';
-import SettingsChartsPage from '@/pages/SettingsCharts';
-import LoginPage from '@/pages/Login';
-import AccountPage from '@/pages/Account';
 
-// Вынесены из основного бандла в отдельные чанки (заявка заказчика:
-// "приложение еле грузится"): админку и embed-страницы открывают только
-// Иван/заказчик через noVNC/бэкофис соответственно — обычный клиент сайта
-// (мобильный терминал) их код вообще никогда не выполняет, но раньше всё
-// равно скачивал его при первой загрузке, т.к. все страницы были в одном
-// файле. Полная оптимизация (code-splitting остального, виртуализация
-// длинных списков и т.д.) запланирована отдельным проходом позже — это
-// только самый дешёвый и безопасный шаг прямо сейчас, без риска что-то
-// сломать в основном мобильном UI.
+import LoginPage from '@/pages/Login';
+
+// Load only the selected page; history, charts and settings must not delay login.
+const QuotesPage = lazy(() => import('@/pages/Quotes'));
+const ChartPage = lazy(() => import('@/pages/Chart'));
+const TradePage = lazy(() => import('@/pages/Trade'));
+const TradeDetailPage = lazy(() => import('@/pages/TradeDetail'));
+const TradeEditPage = lazy(() => import('@/pages/TradeEdit'));
+const HistoryPage = lazy(() => import('@/pages/History'));
+const HistoryPeriodPage = lazy(() => import('@/pages/HistoryPeriod'));
+const SettingsPage = lazy(() => import('@/pages/Settings'));
+const SettingsNewsPage = lazy(() => import('@/pages/SettingsNews'));
+const SettingsTradaysPage = lazy(() => import('@/pages/SettingsTradays'));
+const SettingsJournalPage = lazy(() => import('@/pages/SettingsJournal'));
+const SettingsMailPage = lazy(() => import('@/pages/SettingsMail'));
+const SettingsChatPage = lazy(() => import('@/pages/SettingsChat'));
+const SettingsCommunityPage = lazy(() => import('@/pages/SettingsCommunity'));
+const SettingsMql5Page = lazy(() => import('@/pages/SettingsMql5'));
+const SettingsOtpPage = lazy(() => import('@/pages/SettingsOtp'));
+const SettingsNewAccountPage = lazy(() => import('@/pages/SettingsNewAccount'));
+const SettingsChartsPage = lazy(() => import('@/pages/SettingsCharts'));
+const AccountPage = lazy(() => import('@/pages/Account'));
+const LoadDiagnostics = lazy(() => import('@/components/LoadDiagnostics'));
 const AdminPage = lazy(() => import('@/pages/Admin'));
 const EmbedTradePage = lazy(() => import('@/pages/EmbedTrade'));
 const EmbedHistoryPage = lazy(() => import('@/pages/EmbedHistory'));
@@ -44,11 +38,19 @@ function RequireAuth() {
   return <Outlet />;
 }
 
+function RouteReady({ children }: { children: React.ReactNode }) {
+  useEffect(() => {
+    if (performance.mark) performance.mark('terminal:ready');
+    window.dispatchEvent(new Event('terminal:ready'));
+  }, []);
+  return children;
+}
+
 export default function App() {
-  useEffect(() => { window.dispatchEvent(new Event('terminal:ready')); }, []);
+  const diagnostics = new URLSearchParams(window.location.search).get('load_debug') === '1';
   return (
     <BrowserRouter basename="/mobile">
-      <Routes>
+      <Suspense fallback={<PageLoading />}><RouteReady><Routes>
         {/* Tabbed pages with app chrome (NavBar slot + TabBar) */}
         <Route element={<RequireAuth />}>
           <Route element={<Layout />}>
@@ -105,7 +107,8 @@ export default function App() {
         />
 
         <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
+      </Routes></RouteReady></Suspense>
+      {diagnostics && <Suspense fallback={null}><LoadDiagnostics /></Suspense>}
     </BrowserRouter>
   );
 }

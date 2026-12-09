@@ -6,7 +6,7 @@
  */
 export default function PageLoading() {
   return (
-    <div className="flex min-h-full flex-1 items-center justify-center bg-white">
+    <div role="status" aria-label="Загрузка" className="flex min-h-full flex-1 flex-col items-center justify-center gap-3 bg-white">
       <svg
         className="h-7 w-7 animate-spin text-text-secondary"
         viewBox="0 0 24 24"
@@ -16,6 +16,7 @@ export default function PageLoading() {
         <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="2" opacity="0.25" />
         <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
       </svg>
+      <p className="text-[14px] text-text-secondary">Загрузка…</p>
     </div>
   );
 }
