@@ -20,7 +20,6 @@
     <script>
       // Classic inline script still runs when a stale/unsupported module cannot start.
       (function () {
-        if (window.performance && performance.mark) performance.mark('terminal:bootstrap');
         var root = document.getElementById('root');
         var ready = false, failed = false, reloaded = false;
         var hadController = !!(navigator.serviceWorker && navigator.serviceWorker.controller);

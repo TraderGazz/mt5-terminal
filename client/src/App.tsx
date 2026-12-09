@@ -27,7 +27,6 @@ const SettingsOtpPage = lazy(() => import('@/pages/SettingsOtp'));
 const SettingsNewAccountPage = lazy(() => import('@/pages/SettingsNewAccount'));
 const SettingsChartsPage = lazy(() => import('@/pages/SettingsCharts'));
 const AccountPage = lazy(() => import('@/pages/Account'));
-const LoadDiagnostics = lazy(() => import('@/components/LoadDiagnostics'));
 const AdminPage = lazy(() => import('@/pages/Admin'));
 const EmbedTradePage = lazy(() => import('@/pages/EmbedTrade'));
 const EmbedHistoryPage = lazy(() => import('@/pages/EmbedHistory'));
@@ -40,14 +39,12 @@ function RequireAuth() {
 
 function RouteReady({ children }: { children: React.ReactNode }) {
   useEffect(() => {
-    if (performance.mark) performance.mark('terminal:ready');
     window.dispatchEvent(new Event('terminal:ready'));
   }, []);
   return children;
 }
 
 export default function App() {
-  const diagnostics = new URLSearchParams(window.location.search).get('load_debug') === '1';
   return (
     <BrowserRouter basename="/mobile">
       <Suspense fallback={<PageLoading />}><RouteReady><Routes>
@@ -108,7 +105,6 @@ export default function App() {
 
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes></RouteReady></Suspense>
-      {diagnostics && <Suspense fallback={null}><LoadDiagnostics /></Suspense>}
     </BrowserRouter>
   );
 }
