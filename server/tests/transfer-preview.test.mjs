@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp,writeFile,rm } from 'node:fs/promises';
+import { mkdtemp,writeFile,rm,mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
@@ -9,6 +9,7 @@ import { createTransferPreviewApp } from '../services/transfer-preview-app.js';
 test('preview normal HTTP entry points preserve snapshot and reject trading writes',async()=>{
   const directory=await mkdtemp(join(tmpdir(),'mt5-preview-'));
   await writeFile(join(directory,'index.html'),'<html><body>client</body></html>');
+  await mkdir(join(directory,'assets'));await writeFile(join(directory,'assets','index-abcd1234.js'),'console.log(1)');
   const saved={captured_at:'2026-11-03T21:01:57Z',account_view:{login:'branded',balance:70245308.7,equity:52604986.17,company:'Test'}};
   const view={id:123,symbol:'EURUSDrfd',type:'buy',volume:1,profit:2.675,swap:-10,commission:0};
   const authRouter=express.Router();
@@ -24,6 +25,8 @@ test('preview normal HTTP entry points preserve snapshot and reject trading writ
   const headers={Authorization:'Bearer test'};
   try {
     assert.equal((await (await fetch(base+'/api/auth/ip',{headers:{'X-Forwarded-For':'198.51.100.27'}})).json()).ip,'198.51.100.27');
+    const cached=await fetch(base+'/mobile/assets/index-abcd1234.js');assert.equal(cached.status,200);assert.match(cached.headers.get('cache-control'),/max-age=31536000, immutable/);
+    assert.equal((await fetch(base+'/api/health')).headers.get('cache-control'),'no-store');
     ready=false;assert.equal((await fetch(base+'/api/health')).status,503);
     ready=true;assert.equal((await fetch(base+'/api/health')).status,200);
     const missingAsset=await fetch(base+'/mobile/assets/obsolete.js');

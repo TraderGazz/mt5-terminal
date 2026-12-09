@@ -124,9 +124,13 @@ export async function createTransferPreviewApp({ saved, positions, clientDir, au
   const sendIndex = (req,res)=>res.type('html').send(html);
   app.get('/',(req,res)=>res.redirect('/mobile/login'));
   app.get(['/mobile','/mobile/','/mobile/index.html'],sendIndex);
-  app.use('/mobile',express.static(clientDir,{index:false,etag:false,maxAge:0}));
+  app.use('/mobile/assets',express.static(join(clientDir,'assets'),{
+    index:false,etag:true,maxAge:31536000000,immutable:true,
+    setHeaders:res=>res.setHeader('Cache-Control','public, max-age=31536000, immutable'),
+  }));
   // An expired hashed asset is not an SPA route; HTML here breaks Safari modules.
   app.use('/mobile/assets',(req,res)=>res.status(404).type('text').send('Asset not found'));
+  app.use('/mobile',express.static(clientDir,{index:false,etag:false,maxAge:0}));
   app.get(/^\/mobile\/.*$/,sendIndex);
   if(desktopDir){
     const inject=async file=>(await readFile(join(desktopDir,file),'utf8')).replace('</body>',overlay+'</body>');
