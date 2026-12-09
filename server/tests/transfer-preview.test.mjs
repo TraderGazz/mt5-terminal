@@ -17,12 +17,15 @@ test('preview normal HTTP entry points preserve snapshot and reject trading writ
   const authRequired=(req,res,next)=>req.headers.authorization==='Bearer test'?next():res.sendStatus(401);
   const historyRouter=express.Router();
   historyRouter.get('/',authRequired,(req,res)=>res.json({history:true}));
-  const app=await createTransferPreviewApp({saved,positions:[{model:{view}}],clientDir:directory,authRouter,authRequired,historyRouter});
+  let ready=true;
+  const app=await createTransferPreviewApp({saved,positions:[{model:{view}}],clientDir:directory,authRouter,authRequired,historyRouter,isReady:()=>ready});
   const server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s));});
   const base='http://127.0.0.1:'+server.address().port;
   const headers={Authorization:'Bearer test'};
   try {
     assert.equal((await (await fetch(base+'/api/auth/ip',{headers:{'X-Forwarded-For':'198.51.100.27'}})).json()).ip,'198.51.100.27');
+    ready=false;assert.equal((await fetch(base+'/api/health')).status,503);
+    ready=true;assert.equal((await fetch(base+'/api/health')).status,200);
     const missingAsset=await fetch(base+'/mobile/assets/obsolete.js');
     assert.equal(missingAsset.status,404);assert.ok(!missingAsset.headers.get('content-type').includes('text/html'));
     assert.equal((await fetch(base+'/api/account')).status,401);

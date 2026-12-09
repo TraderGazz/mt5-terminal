@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { roundMoney } from './money.js';
 
-export async function createTransferPreviewApp({ saved, positions, clientDir, authRouter, authRequired, historyRouter, quoteCheck, readState, closeUi, desktopDir, hybrid=false,localTrading,siteAdminRouter,showReviewBanner=true }) {
+export async function createTransferPreviewApp({ saved, positions, clientDir, authRouter, authRequired, historyRouter, quoteCheck, readState, closeUi, desktopDir, hybrid=false,localTrading,siteAdminRouter,showReviewBanner=true,isReady=()=>true }) {
   const capturedAt = new Date(saved.captured_at).toISOString();
   const source = {mode:hybrid?'transfer-hybrid-review':'transfer-preview', capturedAt, live:false,hybridPreview:hybrid};
   const account = localTrading?.displayLogin?{...saved.account_view,login:localTrading.displayLogin}:saved.account_view;
@@ -49,7 +49,7 @@ export async function createTransferPreviewApp({ saved, positions, clientDir, au
     if (['GET','HEAD'].includes(req.method) || (req.method === 'POST' && req.path === '/auth/login')) return next();
     res.status(403).json({error:'Тестовая копия доступна только для просмотра'});
   });
-  app.get('/api/health',(req,res)=>res.json({status:'ok',source:{...source,liveConfigured:!!readState,closeRehearsal:!!closeUi,siteLocal:!!localTrading},positions:positions.length}));
+  app.get('/api/health',(req,res)=>res.status(isReady()?200:503).json({status:isReady()?'ok':'degraded',source:{...source,liveConfigured:!!readState,closeRehearsal:!!closeUi,siteLocal:!!localTrading},positions:positions.length}));
   app.get('/api/transfer/feed-status',async(req,res)=>{
     if(!readState)return res.json({live:false});
     try{const state=await readState();res.json({live:state.source.live,marketClosed:!!state.source.marketClosed,rehearsalClosed:!!state.source.rehearsalClosed,valuedAt:state.source.valuedAt});}

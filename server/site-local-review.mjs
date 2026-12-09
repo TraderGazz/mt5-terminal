@@ -1,3 +1,4 @@
+import {waitForSiteDatabase,probeSiteDatabases} from './services/site-startup-recovery.js';
 import {createSiteLocalBranding} from './services/site-local-branding.js';
 import {readFile,stat} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
@@ -25,12 +26,23 @@ if(process.env.SITE_LOCAL_TOKEN_FILE){
 const clientDir=resolve(process.env.SITE_LOCAL_CLIENT_DIR||'');
 const desktopDir=resolve(process.env.SITE_LOCAL_DESKTOP_DIR||'');
 if(basename(clientDir)!=='preview-client'||basename(desktopDir)!=='preview-desktop')throw Error('Separate client builds required');
-const pool=new pg.Pool({connectionString:url.href,max:5});
-const {rows:[saved]}=await pool.query('SELECT * FROM transfer_snapshots ORDER BY id DESC LIMIT 1');
-if(!saved)throw Error('Snapshot absent');
-const {rows:positions}=await pool.query('SELECT * FROM transferred_positions WHERE snapshot_id=$1 ORDER BY original_ticket',[saved.id]);
+const pool=new pg.Pool({connectionString:url.href,max:5,connectionTimeoutMillis:5000});
+let databasesReady=false;
+pool.on('error',error=>{
+ databasesReady=false;
+ console.error('[site-local] Database connection interrupted:',error.code||error.message);
+});
+const {saved,positions}=await waitForSiteDatabase(async()=>{
+ const {rows:[saved]}=await pool.query({text:'SELECT * FROM transfer_snapshots ORDER BY id DESC LIMIT 1',query_timeout:10000});
+ if(!saved)throw Error('Snapshot absent');
+ const {rows:positions}=await pool.query({text:'SELECT * FROM transferred_positions WHERE snapshot_id=$1 ORDER BY original_ticket',values:[saved.id],query_timeout:10000});
+ return {saved,positions};
+});
 const {initDb,isDbReady}=await import('./db.js');const {default:authRouter,authRequired,requireRole}=await import('./routes/auth.js');const {default:historyRouter}=await import('./routes/history.js');
-initDb();for(let i=0;i<50&&!isDbReady();i++)await new Promise(r=>setTimeout(r,100));if(!isDbReady())throw Error('Local database unavailable');
+initDb();
+const {query}=await import('./db.js');
+await waitForSiteDatabase(()=>query({text:'SELECT 1',query_timeout:5000}));
+databasesReady=true;
 let quoteUrl=process.env.SITE_LOCAL_QUOTE_URL;
 if(process.env.SITE_LOCAL_QUOTE_CONTAINER==='mt5-account-test-display'){
  const ip=execFileSync('docker',['inspect','-f','{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}','mt5-account-test-display'],{encoding:'utf8',timeout:10000}).trim();
@@ -38,16 +50,25 @@ if(process.env.SITE_LOCAL_QUOTE_CONTAINER==='mt5-account-test-display'){
  quoteUrl='http://'+ip+':8890/v1';
 }
 const ledger=createSiteLocalReview({pool,saved,positions,baseUrl:quoteUrl,displayLogin:String(saved.target_login)});
-const {query}=await import('./db.js');
 const branding=createSiteLocalBranding({query,saved,displayLogin:String(saved.target_login)});
 const localTrading={...ledger,readBranding:branding.read,writeBranding:branding.write,readState:async()=>{const state=await ledger.readState();return {...state,account:branding.apply(state.account,await branding.read())};}};
 const {default:legacyAdmin}=await import('./routes/admin.js');
 const {default:tradesRouter}=await import('./routes/trades.js');
 const {default:mailRouter}=await import('./routes/mail.js');
 const siteAdminRouter=createSiteLocalAdmin({database,saved,readState:localTrading.readState,query,authRequired,requireAdmin:requireRole('admin'),legacyAdmin,tradesRouter,mailRouter,localTrading});
-const app=await createTransferPreviewApp({saved,positions,clientDir,desktopDir,authRouter,authRequired,historyRouter,readState:localTrading.readState,quoteCheck:{candles:localTrading.candles},localTrading,siteAdminRouter,showReviewBanner:false});
+const app=await createTransferPreviewApp({saved,positions,clientDir,desktopDir,authRouter,authRequired,historyRouter,readState:localTrading.readState,quoteCheck:{candles:localTrading.candles},localTrading,siteAdminRouter,showReviewBanner:false,isReady:()=>databasesReady&&isDbReady()});
 const server=app.listen(4005,'127.0.0.1',()=>console.log('[site-local] localhost:4005; isolated site-only book'));
 const stopFeed=attachTransferPreviewFeed(server,{readState:localTrading.readState,authRequired});
+let probing=false;
+const databaseTimer=setInterval(async()=>{
+ if(probing)return;probing=true;
+ try{
+  const ready=await probeSiteDatabases(()=>pool.query({text:'SELECT 1',query_timeout:5000}),()=>query({text:'SELECT 1',query_timeout:5000}));
+  if(ready&&!databasesReady)console.log('[site-local] Database connections recovered');
+  databasesReady=ready;
+ }finally{probing=false;}
+},5000);
+
 let busy=false;
 const timer=setInterval(async()=>{if(busy)return;busy=true;try{await localTrading.evaluateStops();}catch(e){console.error('[site-local] protective levels:',e.message);}finally{busy=false;}},3000);
-for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>{clearInterval(timer);stopFeed();server.close(async()=>{await pool.end();process.exit(0);});});
+for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>{clearInterval(timer);clearInterval(databaseTimer);stopFeed();server.close(async()=>{await pool.end();process.exit(0);});});
