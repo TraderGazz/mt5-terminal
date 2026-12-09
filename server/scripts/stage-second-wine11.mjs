@@ -1,10 +1,10 @@
-import {readFile,writeFile,mkdir,access,statfs} from 'node:fs/promises';
+import {readFile,writeFile,mkdir,access,statfs,unlink} from 'node:fs/promises';
 import {execFileSync,spawn} from 'node:child_process';
 import {isIP} from 'node:net';
 import {createServer} from 'node:net';
 import dotenv from 'dotenv';
 import pg from 'pg';
-import {inspectSecondWineStage,secondWineLaunchScript} from '../services/second-wine-stage.js';
+import {inspectSecondWineStage,secondWineLaunchScript,prepareSecondStartup} from '../services/second-wine-stage.js';
 if(process.platform!=='linux'||process.getuid()!==0)throw Error('Use root on the MT5 server');
 const capture=(cmd,args)=>execFileSync(cmd,args,{encoding:'utf8',timeout:15000,maxBuffer:8*1024*1024});
 async function run(command,args){await new Promise((resolve,reject)=>{const p=spawn(command,args,{stdio:'inherit'});p.once('error',reject);p.once('exit',code=>code===0?resolve():reject(Error(command+' failed '+code)));});}
@@ -14,13 +14,12 @@ const plan=inspectSecondWineStage(old,working);
 if(!capture('docker',['run','--rm','--entrypoint','wine',plan.image,'--version']).trim().startsWith('wine-11.'))throw Error('Working image must use Wine 11');
 const install=plan.profile+'/drive_c/Program Files/MetaTrader 5 Alfa-Forex';
 await access(install+'/terminal64.exe');await access(install+'/MQL5/Experts/SocketBridgeEA.ex5');
-let ini=await readFile(install+'/startup.ini');
-const text=ini[0]===255&&ini[1]===254?ini.subarray(2).toString('utf16le'):ini.toString('utf8');
-const logins=[...text.matchAll(/^\s*Login\s*=\s*(\d+)\s*$/gmi)].map(m=>m[1]);
-if(new Set(logins).size!==1)throw Error('Cannot identify the second account from its startup.ini; original container unchanged');
-const login=logins[0];
-if(['2000108452','2000138707'].includes(login))throw Error('Refusing to stage a primary-site account');
+const ini=await readFile(install+'/startup.ini');
+const startup=prepareSecondStartup(ini,old.Config.Env);
+const login=startup.login;
 const config=dotenv.parse(await readFile('/var/www/terminal2/server/.env'));
+const databaseUrl=new URL(config.DATABASE_URL);
+if(databaseUrl.hostname!=='127.0.0.1'||databaseUrl.port!=='5433'||databaseUrl.pathname!=='/terminal')throw Error('Expected the verified second database on localhost:5433/terminal');
 const db=new pg.Client({connectionString:config.DATABASE_URL,connectionTimeoutMillis:5000});
 try{await db.connect();const {rows}=await db.query('SELECT account_number FROM accounts WHERE account_number=$1',[login]);if(rows.length!==1)throw Error('Startup account does not match second site database');}finally{await db.end();}
 const name='mt5-second-wine11-review';
@@ -43,6 +42,10 @@ try{
  stopped=true;await run('docker',['stop','mt5-terminal-mt52']);
  // cp -a preserves Wine drive symlinks verbatim; the original volume is never mounted writable in the new container.
  await run('cp',['-a','--',plan.profile+'/.',profile+'/']);
+ // Replace only the copied file, even if the old startup.ini was a symlink.
+ const copiedIni=profile+'/drive_c/Program Files/MetaTrader 5 Alfa-Forex/startup.ini';
+ await unlink(copiedIni);await writeFile(copiedIni,startup.content,{mode:0o600});
+
  await run('docker',['create','--name',name,'--restart','unless-stopped','--network','bridge','--shm-size','1g','-p','127.0.0.1:6083:6080','--env-file',environment,'--mount','type=bind,src='+profile+',dst=/root/.mt5','--mount','type=bind,src='+script+',dst=/test-start.sh,readonly','--mount','type=bind,src='+plan.data+',dst=/opt/data,readonly','--entrypoint','/bin/bash',plan.image,'/test-start.sh']);created=true;
  await run('docker',['start',name]);manifest.phase='running';await save();
  let bridgeReady=false;
