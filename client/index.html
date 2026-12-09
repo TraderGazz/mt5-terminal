@@ -14,13 +14,10 @@
     <link rel="icon" type="image/png" href="/mobile/favicon.png" />
     <link rel="apple-touch-icon" href="/mobile/icons/apple-touch-icon.png" />
     <title>MetaTrader</title>
-  </head>
-  <body>
-    <div id="root"><div style="font:16px -apple-system,BlinkMacSystemFont,sans-serif;text-align:center;padding:35vh 24px;color:#666">Загрузка приложения…</div></div>
     <script>
       // Classic inline script still runs when a stale/unsupported module cannot start.
       (function () {
-        var root = document.getElementById('root');
+        var root;
         var ready = false, failed = false, reloaded = false;
         var hadController = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
         function reload() {
@@ -28,27 +25,30 @@
           url.searchParams.set('_app_reload', String(Date.now()));
           window.location.replace(url.href);
         }
+        var recovering = false, recoverReloaded = false;
+        function recoverReload() {
+          if (recoverReloaded) return;
+          recoverReloaded = true; reload();
+        }
         function recover() {
+          if (recovering) return;
+          recovering = true;
+          // Recovery must complete even if Safari's worker management stalls.
+          setTimeout(recoverReload, 2000);
           try {
-          var jobs = [];
-          if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
-            jobs.push(navigator.serviceWorker.getRegistrations().then(function (regs) {
-              return Promise.all(regs.filter(function (reg) {
-                return reg.scope.indexOf(window.location.origin + '/mobile/') === 0;
-              }).map(function (reg) { return reg.unregister(); }));
-            }));
-          }
-          if (window.caches) jobs.push(caches.keys().then(function (keys) {
-            return Promise.all(keys.filter(function (key) {
-              return key.indexOf('terminal-shell-') === 0;
-            }).map(function (key) { return caches.delete(key); }));
-          }));
-          Promise.all(jobs).then(reload, reload);
-          } catch (error) { reload(); }
+            if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+              navigator.serviceWorker.getRegistrations().then(function (regs) {
+                return Promise.all(regs.filter(function (reg) {
+                  return reg.scope.indexOf(window.location.origin + '/mobile/') === 0;
+                }).map(function (reg) { return reg.unregister(); }));
+              }).then(recoverReload, recoverReload);
+            } else recoverReload();
+          } catch (error) { recoverReload(); }
         }
         function failure(reason) {
           setTimeout(function () {
-            if (failed || (ready && root.hasChildNodes())) return;
+            root = document.getElementById('root');
+            if (!root || failed || (ready && root.hasChildNodes())) return;
             failed = true;
             root.innerHTML = '<div style="font:16px -apple-system,BlinkMacSystemFont,sans-serif;text-align:center;padding:25vh 24px;color:#333"><h2 style="font-size:20px">Не удалось загрузить приложение</h2><p>Обновите файлы приложения и попробуйте снова.</p><button id="terminal-recover" style="padding:12px 20px;border:0;border-radius:10px;background:#007aff;color:white;font-size:16px">Обновить приложение</button><p id="terminal-boot-detail" style="font-size:12px;color:#888;word-break:break-word"></p></div>';
             document.getElementById('terminal-recover').onclick = recover;
@@ -69,12 +69,21 @@
             if (!hadController || reloaded) return;
             reloaded = true; window.location.reload();
           });
-          navigator.serviceWorker.register('/mobile/sw.js', { updateViaCache: 'none' }).then(function (reg) {
-            reg.update().catch(function () {});
+          // Unregister directly: an old pending fetch can prevent a new worker
+          // from activating. A fresh navigation detaches the old controller.
+          navigator.serviceWorker.getRegistration('/mobile/').then(function (reg) {
+            if (!reg) return;
+            return reg.unregister().then(function () {
+              if (hadController && !reloaded) { reloaded = true; reload(); }
+            });
           }).catch(function () {});
         }
       }());
     </script>
+  </head>
+  <body>
+    <div id="root"><div style="font:16px -apple-system,BlinkMacSystemFont,sans-serif;text-align:center;padding:35vh 24px;color:#666">Загрузка приложения…</div></div>
+
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

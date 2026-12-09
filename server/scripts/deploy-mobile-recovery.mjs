@@ -37,4 +37,4 @@ try{
  throw error;
 }
 await run('pm2',['save']);
-console.log('BACKUP='+directory);console.log('MOBILE_RECOVERY_READY - corrected asset responses, service-worker cache and startup recovery installed');
+console.log('BACKUP='+directory);console.log('MOBILE_RECOVERY_READY - browser cache active; legacy service worker retired; UI files updated');
