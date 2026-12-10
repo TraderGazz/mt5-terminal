@@ -1,3 +1,4 @@
+import { mobileTrace } from '@/lib/mobileTrace';
 import type { ReactNode } from 'react';
 import { NavLink } from 'react-router';
 import { ArrowDownUp, History, Settings } from 'lucide-react';
@@ -144,6 +145,8 @@ export default function TabBar() {
             <NavLink
               key={to}
               to={to}
+              onPointerDown={() => mobileTrace('pointer',to)}
+              onClickCapture={() => mobileTrace('tap',to)}
               end={end}
               className="flex min-w-0 flex-1 items-center justify-center"
             >

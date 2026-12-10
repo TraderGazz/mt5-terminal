@@ -1,4 +1,5 @@
-import { Suspense } from 'react';
+import { mobileTrace } from '@/lib/mobileTrace';
+import { Suspense, useLayoutEffect } from 'react';
 import { Outlet, useLocation } from 'react-router';
 import AppShell from '@/components/AppShell';
 import TabBar from '@/components/TabBar';
@@ -19,6 +20,7 @@ import PageLoading from '@/components/PageLoading';
  */
 export default function Layout() {
   const { pathname } = useLocation();
+  useLayoutEffect(() => { mobileTrace('route',pathname); },[pathname]);
   // Sub-pages (deal detail/edit, history period picker) are pushed screens
   // per design.md — the TabBar is hidden on them, like in the iOS app.
   const hideTabBar =

@@ -1,3 +1,4 @@
+import { mobileTrace } from '@/lib/mobileTrace';
 import { useMemo, useRef, useState, useEffect, useLayoutEffect, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -189,6 +190,8 @@ function TotalRow({ label, value }: { label: string; value: string }) {
     </div>
   );
 }
+
+mobileTrace('history-module','/history');
 
 export default function HistoryPage() {
   const navigate = useNavigate();
@@ -657,6 +660,12 @@ export default function HistoryPage() {
   // ("Нет сделок") state — /history/raw on a big account can take a few
   // seconds, and an empty state there reads as "history is broken", not
   // "still loading".
+  useLayoutEffect(() => {
+    if(!historyLoaded)return;
+    mobileTrace('history-render','/history',{rows:Math.min(shown,pageTotal)});
+    const id=requestAnimationFrame(()=>mobileTrace('history-paint','/history'));
+    return ()=>cancelAnimationFrame(id);
+  },[historyLoaded,dealsVersion,shown,pageTotal]);
   if (historyMaintenanceMode) return <ConnectionError />;
   if (!historyLoaded) return <PageLoading />;
   // Backend unreachable — show that explicitly rather than an empty

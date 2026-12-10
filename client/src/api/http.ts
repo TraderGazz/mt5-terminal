@@ -1,3 +1,4 @@
+import { mobileTrace } from '@/lib/mobileTrace';
 import { API_URL } from '@/config';
 import { getToken, clearAuth } from './auth';
 
@@ -35,6 +36,9 @@ export async function api<T>(path: string, opts: Options = {}): Promise<T> {
     if (token) headers.Authorization = `Bearer ${token}`;
   }
 
+  const traceStart=performance.now();
+  const traceHistory=path==='/history/raw';
+  if(traceHistory)mobileTrace('history-request','/history');
   let res: Response;
   try {
     res = await fetch(url, {
@@ -44,6 +48,7 @@ export async function api<T>(path: string, opts: Options = {}): Promise<T> {
       signal,
     });
   } catch (err) {
+    if(traceHistory)mobileTrace('history-error','/history',{elapsed:performance.now()-traceStart});
     if ((err as Error).name === 'AbortError') throw err;
     throw new ApiError(0, 'Нет связи с сервером');
   }
@@ -71,7 +76,9 @@ export async function api<T>(path: string, opts: Options = {}): Promise<T> {
     }
   }
 
+  if(traceHistory)mobileTrace('history-headers','/history',{elapsed:performance.now()-traceStart});
   const text = await res.text();
+  if(traceHistory)mobileTrace('history-body','/history',{elapsed:performance.now()-traceStart,bytes:text.length});
   const data = text ? safeJson(text) : null;
 
   if (!res.ok) {
@@ -81,6 +88,7 @@ export async function api<T>(path: string, opts: Options = {}): Promise<T> {
     throw new ApiError(res.status, String(msg), data?.detail);
   }
 
+  if(traceHistory)mobileTrace('history-response','/history',{elapsed:performance.now()-traceStart});
   return data as T;
 }
 

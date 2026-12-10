@@ -1,3 +1,4 @@
+import {createMobileTrace} from './mobile-trace.js';
 import {siteAdminWriteAllowed} from './site-local-admin.js';
 import express from 'express';
 import { readFile } from 'node:fs/promises';
@@ -56,6 +57,7 @@ export async function createTransferPreviewApp({ saved, positions, clientDir, au
     catch(error){res.status(503).json({live:false,stale:error.code!=='TARGET_TRADES_NOT_ENABLED',reason:error.code==='TARGET_TRADES_NOT_ENABLED'?error.code:'FEED_UNAVAILABLE'});}
   });
   app.use('/api/auth',authRouter);
+  app.post('/api/mobile-trace',authRequired,createMobileTrace());
   if(siteAdminRouter)app.use('/api',siteAdminRouter);
   app.get('/api/account/public-branding',async(req,res,next)=>{
     try{
