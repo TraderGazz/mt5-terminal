@@ -24,6 +24,9 @@ test('preview normal HTTP entry points preserve snapshot and reject trading writ
   const base='http://127.0.0.1:'+server.address().port;
   const headers={Authorization:'Bearer test'};
   try {
+    const trace={trace:'0123456789abcdef',events:[{phase:'tap',route:'/history',ms:123}]};
+    assert.equal((await fetch(base+'/api/mobile-trace',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(trace)})).status,401);
+    assert.equal((await fetch(base+'/api/mobile-trace',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(trace)})).status,204);
     assert.equal((await (await fetch(base+'/api/auth/ip',{headers:{'X-Forwarded-For':'198.51.100.27'}})).json()).ip,'198.51.100.27');
     const cached=await fetch(base+'/mobile/assets/index-abcd1234.js');assert.equal(cached.status,200);assert.match(cached.headers.get('cache-control'),/max-age=31536000, immutable/);
     assert.equal((await fetch(base+'/api/health')).headers.get('cache-control'),'no-store');

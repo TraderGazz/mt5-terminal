@@ -47,7 +47,7 @@ export async function createTransferPreviewApp({ saved, positions, clientDir, au
     if(siteAdminRouter&&siteAdminWriteAllowed(req.method,req.path))return next();
     if(localTrading&&req.method==='POST'&&(/^\/trading\/(open|close)$/.test(req.path)||/^\/trading\/position\/\d+\/modify$/.test(req.path)))return next();
     if (closeUi&&req.method==='POST'&&['/trading/close','/transfer/rehearsal/restore'].includes(req.path)) return next();
-    if (['GET','HEAD'].includes(req.method) || (req.method === 'POST' && req.path === '/auth/login')) return next();
+    if (['GET','HEAD'].includes(req.method) || (req.method === 'POST' && ['/auth/login','/mobile-trace'].includes(req.path))) return next();
     res.status(403).json({error:'Тестовая копия доступна только для просмотра'});
   });
   app.get('/api/health',(req,res)=>res.status(isReady()?200:503).json({status:isReady()?'ok':'degraded',source:{...source,liveConfigured:!!readState,closeRehearsal:!!closeUi,siteLocal:!!localTrading},positions:positions.length}));
