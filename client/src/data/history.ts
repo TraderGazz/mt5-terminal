@@ -99,6 +99,7 @@ let tradeCharges: Array<{symbol:string;time:number;commission:number}>=[];
 export const getTradeCharges=()=>tradeCharges;
 let version = 0;
 let started = false;
+let initialRefreshScheduled = false;
 // Пока первый /history/raw ещё не ответил, deals/balanceOps/cfdOps пусты —
 // страница истории рендерила это как «нет сделок» на несколько секунд.
 // loaded различает «правда пусто» от «ещё грузится». error — отдельно:
@@ -143,7 +144,7 @@ export function setHistoryFrom(from: number | null) {
     tradeCharges=[];
     loaded = false;
     notify();
-    void refresh();
+    if (!initialRefreshScheduled) void refresh();
   }
 }
 
@@ -173,7 +174,12 @@ const POLL_MS = 20_000;
 function ensureStarted() {
   if (started) return;
   started = true;
-  void refresh();
+  // Let the mounting History page set its period before the first request.
+  initialRefreshScheduled = true;
+  Promise.resolve().then(() => {
+    initialRefreshScheduled = false;
+    void refresh();
+  });
   wsClient.on('trade', () => {
     // событие сделки — подтянуть свежую историю (с задержкой, дать backend записать)
     setTimeout(refresh, 800);

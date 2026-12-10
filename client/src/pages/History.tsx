@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, useEffect, type ReactNode } from 'react';
+import { useMemo, useRef, useState, useEffect, useLayoutEffect, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Check, Clock } from 'lucide-react';
@@ -605,9 +605,8 @@ export default function HistoryPage() {
 
   const stagger = (i: number) => (rowsAnimate ? Math.min(i * 0.025, 0.4) : 0);
 
-  // Сначала 2000 последних строк, остальные догружаются при прокрутке к концу
-  // списка. Итоги ниже считаются по полным данным.
-  const PAGE_SIZE = 2000;
+  // Render a small newest slice; totals still use the full selected history.
+  const PAGE_SIZE = 100;
   const [shown, setShown] = useState(PAGE_SIZE);
   useEffect(() => {
     setShown(PAGE_SIZE);
@@ -630,15 +629,25 @@ export default function HistoryPage() {
       if (scroller) scroller.scrollTop = scroller.scrollHeight;
     });
   }, [tab, filter.period, filter.symbol, sort, pageTotal]);
+  const prependScroll = useRef<{ top: number; height: number } | null>(null);
+  useLayoutEffect(() => {
+    const saved = prependScroll.current;
+    const scroller = document.getElementById('app-scroll');
+    if (saved && scroller) scroller.scrollTop = saved.top + scroller.scrollHeight - saved.height;
+    prependScroll.current = null;
+  }, [shown]);
   const sentinelRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = sentinelRef.current;
     if (!el || shown >= pageTotal) return;
     const io = new IntersectionObserver(
       (entries) => {
-        if (entries[0].isIntersecting) setShown((s) => s + PAGE_SIZE);
+        if (!entries[0].isIntersecting || prependScroll.current) return;
+        const scroller = document.getElementById('app-scroll');
+        if (scroller) prependScroll.current = { top: scroller.scrollTop, height: scroller.scrollHeight };
+        setShown((s) => Math.min(s + PAGE_SIZE, pageTotal));
       },
-      { rootMargin: '600px 0px 0px 0px' },
+      { root: document.getElementById('app-scroll'), rootMargin: '600px 0px 0px 0px' },
     );
     io.observe(el);
     return () => io.disconnect();
