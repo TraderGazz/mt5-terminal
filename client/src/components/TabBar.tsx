@@ -1,6 +1,7 @@
 import { mobileTrace } from '@/lib/mobileTrace';
-import type { ReactNode } from 'react';
-import { NavLink } from 'react-router';
+import { useRef, type ReactNode } from 'react';
+import { NavLink, useNavigate } from 'react-router';
+import { createTabTap } from '@/lib/tabTap';
 import { ArrowDownUp, History, Settings } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useCurrentRole } from '@/components/auth/session';
@@ -108,6 +109,8 @@ const TABS: TabDef[] = [
  * frame. Layout adds matching bottom padding to the scroll container.
  */
 export default function TabBar() {
+  const navigate=useNavigate();
+  const gesture=useRef(createTabTap());
   // История видна, но не нажимается инвестору, только если админ ВЫКЛЮЧИЛ
   // тумблер «История для инвестора» (app_settings.history_visible_to_viewer,
   // см. AdminShell → Пользователи). По умолчанию включено для всех.
@@ -145,10 +148,22 @@ export default function TabBar() {
             <NavLink
               key={to}
               to={to}
-              onPointerDown={() => mobileTrace('pointer',to)}
-              onClickCapture={() => mobileTrace('tap',to)}
+              onPointerDown={event => { gesture.current.start(to,event);mobileTrace('pointer',to); }}
+              onPointerMove={event => gesture.current.move(event)}
+              onPointerCancel={() => gesture.current.cancel()}
+              onPointerUp={event => {
+                if(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey){gesture.current.cancel();return;}
+                if(!gesture.current.finish(to,event))return;
+                event.preventDefault();
+                mobileTrace('tap',to);
+                navigate(to);
+              }}
+              onClickCapture={event => {
+                if(gesture.current.ignoreClick(to,event.detail)){event.preventDefault();event.stopPropagation();return;}
+                mobileTrace('tap',to);
+              }}
               end={end}
-              className="flex min-w-0 flex-1 items-center justify-center"
+              className="flex min-w-0 flex-1 touch-manipulation items-center justify-center"
             >
               {({ isActive }) => (
                 <span
