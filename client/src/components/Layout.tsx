@@ -1,6 +1,8 @@
+import { Suspense } from 'react';
 import { Outlet, useLocation } from 'react-router';
 import AppShell from '@/components/AppShell';
 import TabBar from '@/components/TabBar';
+import PageLoading from '@/components/PageLoading';
 
 /**
  * App layout for all tabbed pages (design.md §7): phone-column AppShell with
@@ -32,7 +34,9 @@ export default function Layout() {
             : { paddingBottom: 'calc(92px + env(safe-area-inset-bottom, 0px))' }
         }
       >
-        <Outlet />
+        <Suspense fallback={<PageLoading />}>
+          <Outlet />
+        </Suspense>
       </div>
       {!hideTabBar && <TabBar />}
     </AppShell>
