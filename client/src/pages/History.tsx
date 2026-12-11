@@ -404,9 +404,9 @@ export default function HistoryPage() {
     let stable = 0;
     const MAX_FRAMES = 120; // ~2s at 60fps safety cap
 
+    const el = document.getElementById('app-scroll');
     const tick = () => {
-      if (cancelled) return;
-      const el = document.getElementById('app-scroll');
+      if (cancelled || !el?.isConnected) return;
       if (el) {
         el.scrollTo({ top: el.scrollHeight, behavior: 'auto' });
         if (el.scrollHeight === lastHeight) {
@@ -627,10 +627,11 @@ export default function HistoryPage() {
     const key = `${tab}|${filter.period}|${filter.symbol ?? ''}|${sort}`;
     if (pageTotal === 0 || scrolledKey.current === key) return;
     scrolledKey.current = key;
-    requestAnimationFrame(() => {
-      const scroller = document.getElementById('app-scroll');
-      if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    const scroller = document.getElementById('app-scroll');
+    const frame = requestAnimationFrame(() => {
+      if (scroller?.isConnected) scroller.scrollTop = scroller.scrollHeight;
     });
+    return () => cancelAnimationFrame(frame);
   }, [tab, filter.period, filter.symbol, sort, pageTotal]);
   const prependScroll = useRef<{ top: number; height: number } | null>(null);
   useLayoutEffect(() => {

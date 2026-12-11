@@ -28,6 +28,8 @@ export default function Layout() {
   return (
     <AppShell>
       <div
+        // Each screen owns its scroll offset and iOS momentum state.
+        key={pathname}
         id="app-scroll"
         className="relative min-h-0 flex-1 overflow-y-auto overscroll-y-contain bg-transparent"
         style={
