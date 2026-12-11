@@ -7,15 +7,16 @@ import { isAuthed } from '@/api/auth';
 
 import LoginPage from '@/pages/Login';
 
-// Load only the selected page; history, charts and settings must not delay login.
-const QuotesPage = lazy(() => import('@/pages/Quotes'));
+// Keep the main tabs in the entry graph: Safari must not wait for a new
+// dynamic module graph after a tab tap. Charts, exports and admin remain lazy.
+import QuotesPage from '@/pages/Quotes';
 const ChartPage = lazy(() => import('@/pages/Chart'));
-const TradePage = lazy(() => import('@/pages/Trade'));
+import TradePage from '@/pages/Trade';
 const TradeDetailPage = lazy(() => import('@/pages/TradeDetail'));
 const TradeEditPage = lazy(() => import('@/pages/TradeEdit'));
-const HistoryPage = lazy(() => import('@/pages/History'));
+import HistoryPage from '@/pages/History';
 const HistoryPeriodPage = lazy(() => import('@/pages/HistoryPeriod'));
-const SettingsPage = lazy(() => import('@/pages/Settings'));
+import SettingsPage from '@/pages/Settings';
 const SettingsNewsPage = lazy(() => import('@/pages/SettingsNews'));
 const SettingsTradaysPage = lazy(() => import('@/pages/SettingsTradays'));
 const SettingsJournalPage = lazy(() => import('@/pages/SettingsJournal'));
