@@ -1,6 +1,6 @@
 // Opt-in timings only. Never collect account data, URLs with queries or credentials.
-type Phase = 'pointer'|'tap'|'route'|'history-module'|'history-request'|'history-headers'|'history-body'|'history-response'|'history-error'|'history-render'|'history-paint';
-type Details = { elapsed?: number; rows?: number; bytes?: number };
+type Phase = 'boot'|'nav-dns'|'nav-connect'|'nav-tls'|'nav-wait'|'nav-body'|'data-request'|'data-headers'|'data-body'|'data-error'|'pointer'|'tap'|'route'|'history-module'|'history-request'|'history-headers'|'history-body'|'history-response'|'history-error'|'history-render'|'history-paint';
+type Details = { elapsed?: number; rows?: number; bytes?: number; request?: number };
 let enabled: boolean | undefined, traceId='',timer: ReturnType<typeof setTimeout>|null=null;
 let events: Array<Record<string, unknown>>=[];
 function active(){
@@ -27,4 +27,21 @@ export function mobileTrace(phase: Phase,route=location.pathname,details: Detail
   const normalized=route.replace(/^\/mobile/,'')||'/';
   events.push({phase,route:['/','/trade','/history','/settings','/chart','/history/period'].includes(normalized)?normalized:'other',ms:Math.round(performance.now()),...details});
   if(!timer)timer=setTimeout(flush,400);
+}
+
+// Navigation timings reveal delays before a request reaches nginx. No URLs,
+// request bodies or authentication values are included in these events.
+export function traceMobileBoot(){
+ if(!active())return;
+ mobileTrace('boot');
+ const entry=performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming|undefined;
+ if(!entry)return;
+ const ranges: Array<[Phase,number,number]>=[
+  ['nav-dns',entry.domainLookupStart,entry.domainLookupEnd],
+  ['nav-connect',entry.connectStart,entry.connectEnd],
+  ['nav-tls',entry.secureConnectionStart,entry.connectEnd],
+  ['nav-wait',entry.requestStart,entry.responseStart],
+  ['nav-body',entry.responseStart,entry.responseEnd],
+ ];
+ for(const [phase,start,end] of ranges)if(start>0&&end>=start)mobileTrace(phase,location.pathname,{elapsed:Math.round(end-start)});
 }

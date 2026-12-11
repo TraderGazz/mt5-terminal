@@ -26,3 +26,10 @@ test('timing collection has a bounded global rate and recovers in the next minut
  assert.equal(handler(req,res),429);assert.equal(logged,120);
  time+=60000;handler(req,res);assert.equal(logged,121);
 });
+
+test('boot connection timings and request stages retain only numeric metrics',()=>{
+ let entry;const handler=createMobileTrace({log:e=>entry=e});
+ const body={trace:'0123456789abcdef',events:[{phase:'nav-tls',route:'/trade',ms:11120,elapsed:10000},{phase:'data-error',route:'/trade',ms:23120,elapsed:12000,request:3,password:'discard'}]};
+ let status;handler({body},{sendStatus:s=>status=s});assert.equal(status,204);
+ assert.equal(entry.events[0].elapsed,10000);assert.equal(entry.events[1].request,3);assert.equal(entry.events[1].password,undefined);
+});
