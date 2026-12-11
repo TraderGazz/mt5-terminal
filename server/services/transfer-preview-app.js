@@ -86,6 +86,9 @@ export async function createTransferPreviewApp({ saved, positions, clientDir, au
     app.post('/api/trading/open',authRequired,admin,wrap(req=>localTrading.open(req.body,String(req.user.sub))));
     app.post('/api/trading/position/:ticket/modify',authRequired,admin,wrap(req=>localTrading.modify(Number(req.params.ticket),req.body)));
   }
+  if(localTrading)app.get('/api/mobile-snapshot',authRequired,async(req,res,next)=>{
+    try{const state=await readState();res.json({account:state.account,positions:state.positions,source:state.source});}catch(error){next(error);}
+  });
   app.get('/api/account',authRequired,async(req,res,next)=>{
     try { const state=readState?await readState():{account,source};res.json({account:state.account,source:state.source}); }catch(error){next(error);}
   });

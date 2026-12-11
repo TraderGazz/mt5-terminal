@@ -1,7 +1,7 @@
 /** Провайдер открытых позиций. Интерфейс Position — как у @/mocks/positions. */
 import { IS_API } from '@/config';
 import { POSITIONS, type Position } from '@/mocks/positions';
-import { wsClient } from '@/api/ws';
+import { wsClient, HTTP_SNAPSHOT_MODE } from '@/api/ws';
 import { getPositions as fetchPositions, type ApiPosition } from '@/api/rest';
 import { createStore } from './store';
 import { startRecoveringFeed } from './recoveringFeed';
@@ -44,7 +44,13 @@ const store = createStore<Position[]>(POSITIONS, (set) => {
   if (!IS_API) return;
   startRecoveringFeed<ApiPosition[]>({
     fetchSnapshot: fetchPositions,
-    subscribe: receive => wsClient.on('positions', data => receive((data as ApiPosition[]) || [])),
+    subscribe: receive => {
+      const stop=wsClient.on('positions',data=>receive((data as ApiPosition[]) || []));
+      const health=HTTP_SNAPSHOT_MODE?wsClient.on('status',data=>{
+        if((data as {connected:boolean}).connected===false){errorStore.set(true);readyStore.set(true);}
+      }):()=>{};
+      return ()=>{stop();health();};
+    },
     receive: data => set(fromApi(data)),
     setError: failed => errorStore.set(failed),
     ready: () => readyStore.set(true),

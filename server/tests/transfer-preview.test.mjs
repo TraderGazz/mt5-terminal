@@ -64,7 +64,7 @@ test('local quote list is display-only and does not change server-valued positio
  const account={login:'site',balance:75113149.95};
  const position={id:123,symbol:'EURUSDrfd',type:'buy',profit:-12345.67,currentPrice:1.08};
  const listed=['EURUSDrfd','USDRUBrfd','XAUUSDrfd','GBPUSDrfd'].map(symbol=>({symbol,bid:1.2,ask:1.3,time:'2026-12-04T20:54:58Z'}));
- const authRequired=(req,res,next)=>next();
+ const authRequired=(req,res,next)=>req.headers.authorization==='Bearer test'?next():res.sendStatus(401);
  const app=await createTransferPreviewApp({saved:{captured_at:'2026-12-06T18:00:00Z',account_view:account},
   positions:[],clientDir:directory,authRouter:express.Router(),authRequired,historyRouter:express.Router(),
   readState:async()=>({account,positions:[position],source:{live:false,marketClosed:true}}),
@@ -78,7 +78,9 @@ test('local quote list is display-only and does not change server-valued positio
   assert.equal(account.login,'site'); // The financial capture remains untouched.
   assert.deepEqual((await (await fetch(base+'/api/quote-list')).json()).quotes,listed);
   assert.deepEqual((await (await fetch(base+'/api/quotes')).json()).quotes,[]);
-  assert.deepEqual((await (await fetch(base+'/api/positions')).json()).positions,[position]);
-  assert.deepEqual((await (await fetch(base+'/api/account')).json()).account,account);
+  assert.deepEqual((await (await fetch(base+'/api/positions',{headers:{Authorization:'Bearer test'}})).json()).positions,[position]);
+  assert.deepEqual((await (await fetch(base+'/api/account',{headers:{Authorization:'Bearer test'}})).json()).account,account);
+  assert.equal((await fetch(base+'/api/mobile-snapshot')).status,401);
+  assert.deepEqual(await (await fetch(base+'/api/mobile-snapshot',{headers:{Authorization:'Bearer test'}})).json(),{account,positions:[position],source:{live:false,marketClosed:true}});
  }finally{await new Promise(resolve=>server.close(resolve));await rm(directory,{recursive:true,force:true});}
 });

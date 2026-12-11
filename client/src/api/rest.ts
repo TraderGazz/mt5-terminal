@@ -1,3 +1,4 @@
+import { timeoutSignal } from '@/lib/timeoutSignal';
 import { api } from './http';
 
 // Формы ответов backend (server/routes/*). camelCase, нормализованные.
@@ -96,7 +97,7 @@ export interface ApiHistoryResponse {
   origin: 'db' | 'bridge';
 }
 
-export const getAccount = () => api<{ account: ApiAccount }>('/account').then((r) => r.account);
+export const getAccount = () => api<{ account: ApiAccount }>('/account',{signal:timeoutSignal(12000)}).then((r) => r.account);
 
 export interface ApiPublicBranding {
   company: string;
@@ -108,7 +109,7 @@ export interface ApiPublicBranding {
 // Без авторизации (экран входа — токена ещё нет).
 export const getPublicBranding = () => api<ApiPublicBranding>('/account/public-branding', { auth: false });
 
-export const getPositions = () => api<{ positions: ApiPosition[] }>('/positions').then((r) => r.positions);
+export const getPositions = () => api<{ positions: ApiPosition[] }>('/positions',{signal:timeoutSignal(12000)}).then((r) => r.positions);
 
 export const getQuotes = () =>
   api<{ quotes: ApiQuote[] }>('/quotes', { auth: false }).then((r) => r.quotes);

@@ -1,5 +1,11 @@
+import { api } from './http';
+import { createMobileHttpFeed, preferHttpSnapshot } from './mobileHttpFeed';
 import { wsUrl } from '@/config';
 import { getToken } from './auth';
+
+let override:string|null=null;
+try{const choice=new URLSearchParams(location.search).get('http_feed');if(choice==='0'||choice==='1')sessionStorage.setItem('primary-http-feed',choice);override=sessionStorage.getItem('primary-http-feed');}catch{}
+export const HTTP_SNAPSHOT_MODE=preferHttpSnapshot(navigator.userAgent,import.meta.env.VITE_SITE_LOCAL_QUOTES==='true',override);
 
 type Handler = (data: unknown) => void;
 
@@ -15,9 +21,23 @@ class WsClient {
   private reconnectDelay = 1000;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private closedByUs = false;
+  private httpFeed=createMobileHttpFeed({
+    load:signal=>api<{account:unknown;positions:unknown[]}>('/mobile-snapshot',{signal}),
+    needed:()=>this.desiredChannels.has('account')||this.desiredChannels.has('positions'),
+    visible:()=>document.visibilityState!=='hidden',
+    receive:data=>{this.emit('account',data.account);this.emit('positions',data.positions);this.emit('status',{connected:true,stale:false,transport:'http'});},
+    failed:()=>this.emit('status',{connected:false,stale:true,transport:'http'}),
+  });
+  constructor(){
+    if(HTTP_SNAPSHOT_MODE)document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&!this.closedByUs)this.httpFeed.start();});
+  }
+  private emit(channel:string,data:unknown){const handlers=this.handlers.get(channel);if(handlers)for(const handler of handlers)handler(data);}
+
 
   private ensureConnected() {
-    if (this.ws || this.closedByUs) return;
+    if(this.closedByUs)return;
+    if(HTTP_SNAPSHOT_MODE){this.httpFeed.start();return;}
+    if (this.ws) return;
     const token = getToken();
     if (!token) return;
     let ws: WebSocket;
@@ -94,6 +114,7 @@ class WsClient {
         this.handlers.delete(channel);
         this.desiredChannels.delete(channel);
         this.rawSend({ op: 'unsubscribe', channels: [channel] });
+        if(HTTP_SNAPSHOT_MODE&&!this.desiredChannels.has('account')&&!this.desiredChannels.has('positions'))this.httpFeed.stop();
       }
     };
   }
@@ -101,6 +122,7 @@ class WsClient {
   /** Явно переустановить соединение (после логина). */
   reconnect() {
     this.closedByUs = false;
+    if(HTTP_SNAPSHOT_MODE){this.httpFeed.stop();this.httpFeed.start();return;}
     try { this.ws?.close(); } catch { /* noop */ }
     this.ws = null;
     this.ensureConnected();
@@ -108,6 +130,7 @@ class WsClient {
 
   close() {
     this.closedByUs = true;
+    this.httpFeed.stop();
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     try { this.ws?.close(); } catch { /* noop */ }
     this.ws = null;

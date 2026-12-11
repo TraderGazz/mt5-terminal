@@ -1,7 +1,7 @@
 /** Провайдер счёта. Интерфейс Account — как у @/mocks/account. */
 import { IS_API } from '@/config';
 import { ACCOUNT, type Account } from '@/mocks/account';
-import { wsClient } from '@/api/ws';
+import { wsClient, HTTP_SNAPSHOT_MODE } from '@/api/ws';
 import { getAccount as fetchAccount, type ApiAccount } from '@/api/rest';
 import { createStore } from './store';
 import { startRecoveringFeed } from './recoveringFeed';
@@ -34,7 +34,13 @@ const store = createStore<Account>(ACCOUNT, (set) => {
   if (!IS_API) return;
   startRecoveringFeed<ApiAccount>({
     fetchSnapshot: fetchAccount,
-    subscribe: receive => wsClient.on('account', data => receive(data as ApiAccount)),
+    subscribe: receive => {
+      const stop=wsClient.on('account',data=>receive(data as ApiAccount));
+      const health=HTTP_SNAPSHOT_MODE?wsClient.on('status',data=>{
+        if((data as {connected:boolean}).connected===false){errorStore.set(true);readyStore.set(true);}
+      }):()=>{};
+      return ()=>{stop();health();};
+    },
     receive: data => set(fromApi(data)),
     setError: failed => errorStore.set(failed),
     ready: () => readyStore.set(true),
